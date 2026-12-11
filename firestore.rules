@@ -1,0 +1,587 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Pillar 1 / Global Safety Net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // Pillar 3: Global Primitives
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedUser() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function isAdmin() {
+      return isVerifiedUser()
+        && (
+          request.auth.token.email == 'jahnavinaidu855@gmail.com'
+          || exists(/databases/$(database)/documents/admins/$(request.auth.uid))
+        );
+    }
+
+    // Validation Blueprints (Pillar 2)
+    function isValidUserProfile(data) {
+      return data.keys().hasAll([
+          'uid', 'displayName', 'photoUrl', 'role', 'location', 'district',
+          'preferredLanguage', 'businessName', 'verificationStatus',
+          'serviceRadiusKm', 'licenceNumber', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'uid', 'displayName', 'photoUrl', 'role', 'location', 'district',
+          'preferredLanguage', 'businessName', 'verificationStatus',
+          'serviceRadiusKm', 'licenceNumber', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.uid)
+        && data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 100
+        && data.photoUrl is string && data.photoUrl.size() <= 500
+        && data.role in ['farmer', 'provider']
+        && data.location is string && data.location.size() >= 1 && data.location.size() <= 120
+        && data.district is string && data.district.size() >= 1 && data.district.size() <= 80
+        && data.preferredLanguage in ['English', 'Kannada', 'Hindi', 'Telugu']
+        && data.businessName is string && data.businessName.size() <= 120
+        && data.verificationStatus in ['none', 'pending', 'verified', 'rejected']
+        && data.serviceRadiusKm is number && data.serviceRadiusKm >= 0 && data.serviceRadiusKm <= 500
+        && data.licenceNumber is string && data.licenceNumber.size() <= 60
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidUserPrivateInfo(data) {
+      return data.keys().hasAll(['uid', 'email', 'phone', 'address', 'updatedAt'])
+        && data.keys().hasOnly(['uid', 'email', 'phone', 'address', 'updatedAt'])
+        && isValidId(data.uid)
+        && data.email is string && data.email.size() <= 120
+        && data.phone is string && data.phone.size() <= 24
+        && data.address is string && data.address.size() <= 240
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidAdminMarker(data) {
+      return data.keys().hasAll(['uid', 'createdAt'])
+        && data.keys().hasOnly(['uid', 'createdAt'])
+        && isValidId(data.uid)
+        && data.createdAt is timestamp;
+    }
+
+    function isValidCategory(data) {
+      return data.keys().hasAll(['id', 'name', 'slug', 'description', 'iconKey', 'isActive', 'sortOrder', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'name', 'slug', 'description', 'iconKey', 'isActive', 'sortOrder', 'createdAt', 'updatedAt'])
+        && isValidId(data.id)
+        && data.name is string && data.name.size() >= 2 && data.name.size() <= 80
+        && data.slug is string && data.slug.size() >= 2 && data.slug.size() <= 80
+        && data.description is string && data.description.size() <= 300
+        && data.iconKey is string && data.iconKey.size() <= 40
+        && data.isActive is bool
+        && data.sortOrder is int && data.sortOrder >= 0 && data.sortOrder <= 1000
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidService(data) {
+      return data.keys().hasAll([
+          'id', 'providerId', 'providerName', 'providerVerified', 'categoryId',
+          'categoryName', 'subcategory', 'title', 'description', 'price', 'priceUnit',
+          'location', 'district', 'lat', 'lng', 'equipmentDetails', 'licenceInfo',
+          'imageKey', 'isAvailable', 'isActive', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'providerId', 'providerName', 'providerVerified', 'categoryId',
+          'categoryName', 'subcategory', 'title', 'description', 'price', 'priceUnit',
+          'location', 'district', 'lat', 'lng', 'equipmentDetails', 'licenceInfo',
+          'imageKey', 'isAvailable', 'isActive', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.id)
+        && isValidId(data.providerId)
+        && data.providerName is string && data.providerName.size() >= 1 && data.providerName.size() <= 100
+        && data.providerVerified is bool
+        && isValidId(data.categoryId)
+        && data.categoryName is string && data.categoryName.size() >= 1 && data.categoryName.size() <= 80
+        && data.subcategory is string && data.subcategory.size() <= 80
+        && data.title is string && data.title.size() >= 3 && data.title.size() <= 140
+        && data.description is string && data.description.size() >= 5 && data.description.size() <= 1000
+        && data.price is number && data.price >= 0 && data.price <= 10000000
+        && data.priceUnit in ['hour', 'acre', 'day', 'trip', 'quintal', 'kg', 'sample', 'fixed']
+        && data.location is string && data.location.size() >= 2 && data.location.size() <= 120
+        && data.district is string && data.district.size() >= 2 && data.district.size() <= 80
+        && data.lat is number && data.lat >= -90 && data.lat <= 90
+        && data.lng is number && data.lng >= -180 && data.lng <= 180
+        && data.equipmentDetails is string && data.equipmentDetails.size() <= 300
+        && data.licenceInfo is string && data.licenceInfo.size() <= 100
+        && data.imageKey is string && data.imageKey.size() <= 200
+        && data.isAvailable is bool
+        && data.isActive is bool
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidBooking(data) {
+      return data.keys().hasAll([
+          'id', 'serviceId', 'serviceTitle', 'categoryName', 'farmerId', 'farmerName',
+          'farmerPhone', 'providerId', 'providerName', 'scheduledDate', 'scheduledTime',
+          'serviceLocation', 'quantity', 'priceUnit', 'unitPrice', 'totalAmount',
+          'paymentStatus', 'paymentRef', 'status', 'notes', 'hasReview',
+          'responseDeadlineAt', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'serviceId', 'serviceTitle', 'categoryName', 'farmerId', 'farmerName',
+          'farmerPhone', 'providerId', 'providerName', 'scheduledDate', 'scheduledTime',
+          'serviceLocation', 'quantity', 'priceUnit', 'unitPrice', 'totalAmount',
+          'paymentStatus', 'paymentRef', 'status', 'notes', 'hasReview',
+          'responseDeadlineAt', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.id)
+        && isValidId(data.serviceId)
+        && data.serviceTitle is string && data.serviceTitle.size() >= 1 && data.serviceTitle.size() <= 140
+        && data.categoryName is string && data.categoryName.size() >= 1 && data.categoryName.size() <= 80
+        && isValidId(data.farmerId)
+        && data.farmerName is string && data.farmerName.size() >= 1 && data.farmerName.size() <= 100
+        && data.farmerPhone is string && data.farmerPhone.size() <= 24
+        && isValidId(data.providerId)
+        && data.providerName is string && data.providerName.size() >= 1 && data.providerName.size() <= 100
+        && data.scheduledDate is string && data.scheduledDate.size() >= 8 && data.scheduledDate.size() <= 20
+        && data.scheduledTime is string && data.scheduledTime.size() >= 2 && data.scheduledTime.size() <= 30
+        && data.serviceLocation is string && data.serviceLocation.size() >= 2 && data.serviceLocation.size() <= 200
+        && data.quantity is number && data.quantity > 0 && data.quantity <= 10000
+        && data.priceUnit is string && data.priceUnit.size() >= 1 && data.priceUnit.size() <= 20
+        && data.unitPrice is number && data.unitPrice >= 0 && data.unitPrice <= 10000000
+        && data.totalAmount is number && data.totalAmount >= 0 && data.totalAmount <= 100000000
+        && data.paymentStatus in ['pending', 'paid_test', 'refunded']
+        && data.paymentRef is string && data.paymentRef.size() <= 80
+        && data.status in ['pending', 'accepted', 'rejected', 'active', 'completed', 'cancelled']
+        && data.notes is string && data.notes.size() <= 500
+        && data.hasReview is bool
+        && data.responseDeadlineAt is string && data.responseDeadlineAt.size() <= 40
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidReview(data) {
+      return data.keys().hasAll([
+          'id', 'bookingId', 'serviceId', 'providerId', 'farmerId', 'farmerName',
+          'rating', 'comment', 'createdAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'bookingId', 'serviceId', 'providerId', 'farmerId', 'farmerName',
+          'rating', 'comment', 'createdAt'
+        ])
+        && isValidId(data.id)
+        && isValidId(data.bookingId)
+        && isValidId(data.serviceId)
+        && isValidId(data.providerId)
+        && isValidId(data.farmerId)
+        && data.farmerName is string && data.farmerName.size() >= 1 && data.farmerName.size() <= 100
+        && data.rating is int && data.rating >= 1 && data.rating <= 5
+        && data.comment is string && data.comment.size() <= 600
+        && data.createdAt is timestamp;
+    }
+
+    function isValidNotification(data) {
+      return data.keys().hasAll([
+          'id', 'recipientId', 'senderId', 'bookingId', 'title', 'message', 'type', 'isRead', 'createdAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'recipientId', 'senderId', 'bookingId', 'title', 'message', 'type', 'isRead', 'createdAt'
+        ])
+        && isValidId(data.id)
+        && isValidId(data.recipientId)
+        && isValidId(data.senderId)
+        && data.bookingId is string && data.bookingId.size() <= 128
+        && data.title is string && data.title.size() >= 1 && data.title.size() <= 120
+        && data.message is string && data.message.size() >= 1 && data.message.size() <= 300
+        && data.type in [
+          'booking_request', 'booking_accepted', 'booking_rejected',
+          'booking_active', 'booking_completed', 'booking_cancelled',
+          'payment', 'verification'
+        ]
+        && data.isRead is bool
+        && data.createdAt is timestamp;
+    }
+
+    function isValidReport(data) {
+      return data.keys().hasAll([
+          'id', 'reporterId', 'reporterName', 'targetType', 'targetId', 'reason', 'status', 'adminNote', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'reporterId', 'reporterName', 'targetType', 'targetId', 'reason', 'status', 'adminNote', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.id)
+        && isValidId(data.reporterId)
+        && data.reporterName is string && data.reporterName.size() >= 1 && data.reporterName.size() <= 100
+        && data.targetType in ['service', 'provider', 'booking']
+        && isValidId(data.targetId)
+        && data.reason is string && data.reason.size() >= 5 && data.reason.size() <= 400
+        && data.status in ['open', 'resolved', 'dismissed']
+        && data.adminNote is string && data.adminNote.size() <= 400
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    // Users (Public Non-PII Profiles) + Private PII Subcollection
+    match /users/{userId} {
+      allow get: if isValidId(userId) && (isOwner(userId) || isAdmin() || isSignedIn());
+      allow list: if isAdmin();
+      allow create: if isVerifiedUser()
+        && isValidId(userId)
+        && userId == request.auth.uid
+        && isValidUserProfile(incoming())
+        && incoming().uid == request.auth.uid
+        && incoming().verificationStatus in ['none', 'pending']
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isVerifiedUser()
+        && isValidId(userId)
+        && isValidUserProfile(incoming())
+        && incoming().uid == existing().uid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          (isOwner(userId)
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'displayName', 'photoUrl', 'role', 'location', 'district',
+              'preferredLanguage', 'businessName', 'verificationStatus',
+              'serviceRadiusKm', 'licenceNumber', 'updatedAt'
+            ])
+            && (
+              incoming().verificationStatus == existing().verificationStatus
+              || incoming().verificationStatus in ['none', 'pending']
+            )
+          )
+          || (isAdmin()
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'verificationStatus', 'updatedAt'
+            ])
+          )
+        );
+
+      match /private/info {
+        allow get: if isOwner(userId) || isAdmin();
+        allow create: if isVerifiedUser()
+          && isOwner(userId)
+          && isValidUserPrivateInfo(incoming())
+          && incoming().uid == request.auth.uid
+          && incoming().updatedAt == request.time;
+        allow update: if isVerifiedUser()
+          && isOwner(userId)
+          && isValidUserPrivateInfo(incoming())
+          && incoming().uid == existing().uid
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly(['email', 'phone', 'address', 'updatedAt']);
+      }
+    }
+
+    // Admins
+    match /admins/{adminId} {
+      allow get: if isAdmin() && isValidId(adminId);
+      allow list: if isAdmin();
+      allow create: if isAdmin()
+        && isValidId(adminId)
+        && isValidAdminMarker(incoming())
+        && incoming().uid == adminId
+        && incoming().createdAt == request.time;
+      allow delete: if isAdmin() && isValidId(adminId);
+    }
+
+    // Categories
+    match /categories/{categoryId} {
+      allow get: if isValidId(categoryId) && (existing().isActive == true || isAdmin());
+      allow list: if existing().isActive == true || isAdmin();
+      allow create: if isAdmin()
+        && isValidId(categoryId)
+        && isValidCategory(incoming())
+        && incoming().id == categoryId
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isAdmin()
+        && isValidId(categoryId)
+        && isValidCategory(incoming())
+        && incoming().id == existing().id
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'slug', 'description', 'iconKey', 'isActive', 'sortOrder', 'updatedAt']);
+      allow delete: if isAdmin() && isValidId(categoryId);
+    }
+
+    // Services
+    match /services/{serviceId} {
+      allow get: if isValidId(serviceId)
+        && (existing().isActive == true || (isSignedIn() && existing().providerId == request.auth.uid) || isAdmin());
+      allow list: if existing().isActive == true
+        || (isSignedIn() && existing().providerId == request.auth.uid)
+        || isAdmin();
+      allow create: if isVerifiedUser()
+        && isValidId(serviceId)
+        && isValidService(incoming())
+        && incoming().id == serviceId
+        && (incoming().providerId == request.auth.uid || isAdmin())
+        && incoming().isActive == true
+        && (
+          incoming().providerVerified == false
+          || isAdmin()
+          || get(/databases/$(database)/documents/users/$(request.auth.uid)).data.verificationStatus == 'verified'
+        )
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isVerifiedUser()
+        && isValidId(serviceId)
+        && isValidService(incoming())
+        && incoming().id == existing().id
+        && incoming().providerId == existing().providerId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          (existing().providerId == request.auth.uid
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'providerName', 'categoryId', 'categoryName', 'subcategory', 'title',
+              'description', 'price', 'priceUnit', 'location', 'district', 'lat', 'lng',
+              'equipmentDetails', 'licenceInfo', 'imageKey', 'isAvailable', 'updatedAt'
+            ])
+          )
+          || (isAdmin()
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'providerVerified', 'isActive', 'isAvailable', 'updatedAt'
+            ])
+          )
+        );
+      allow delete: if isValidId(serviceId) && ((isSignedIn() && existing().providerId == request.auth.uid) || isAdmin());
+    }
+
+    // Bookings
+    match /bookings/{bookingId} {
+      allow get: if isSignedIn()
+        && isValidId(bookingId)
+        && (existing().farmerId == request.auth.uid || existing().providerId == request.auth.uid || isAdmin());
+      allow list: if isSignedIn()
+        && (existing().farmerId == request.auth.uid || existing().providerId == request.auth.uid || isAdmin());
+      allow create: if isVerifiedUser()
+        && isValidId(bookingId)
+        && isValidBooking(incoming())
+        && incoming().id == bookingId
+        && incoming().farmerId == request.auth.uid
+        && incoming().status == 'pending'
+        && incoming().paymentStatus in ['pending', 'paid_test']
+        && incoming().hasReview == false
+        && exists(/databases/$(database)/documents/services/$(incoming().serviceId))
+        && get(/databases/$(database)/documents/services/$(incoming().serviceId)).data.providerId == incoming().providerId
+        && get(/databases/$(database)/documents/services/$(incoming().serviceId)).data.isActive == true
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isVerifiedUser()
+        && isValidId(bookingId)
+        && isValidBooking(incoming())
+        && incoming().id == existing().id
+        && incoming().serviceId == existing().serviceId
+        && incoming().farmerId == existing().farmerId
+        && incoming().providerId == existing().providerId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          isAdmin()
+          || (
+            existing().farmerId == request.auth.uid
+            && existing().status in ['pending', 'accepted']
+            && incoming().status == 'cancelled'
+            && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'paymentStatus', 'updatedAt'])
+          )
+          || (
+            existing().farmerId == request.auth.uid
+            && existing().status in ['accepted', 'active']
+            && incoming().status == 'completed'
+            && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt'])
+          )
+          || (
+            existing().farmerId == request.auth.uid
+            && existing().status == 'completed'
+            && existing().hasReview == false
+            && incoming().hasReview == true
+            && incoming().diff(existing()).affectedKeys().hasOnly(['hasReview', 'updatedAt'])
+          )
+          || (
+            existing().providerId == request.auth.uid
+            && existing().status == 'pending'
+            && incoming().status in ['accepted', 'rejected']
+            && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'paymentStatus', 'updatedAt'])
+          )
+          || (
+            existing().providerId == request.auth.uid
+            && ((existing().status == 'accepted' && incoming().status == 'active') || (existing().status in ['accepted', 'active'] && incoming().status == 'completed'))
+            && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt'])
+          )
+        );
+      allow delete: if isSignedIn()
+        && isValidId(bookingId)
+        && (existing().farmerId == request.auth.uid || existing().providerId == request.auth.uid || isAdmin());
+    }
+
+    // Live Provider Tracking (1:1 with Active/Accepted Bookings)
+    function isValidTracking(data) {
+      return data.keys().hasAll([
+          'bookingId', 'farmerId', 'providerId', 'providerLat', 'providerLng',
+          'farmerLat', 'farmerLng', 'sharingActive', 'statusNote', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'bookingId', 'farmerId', 'providerId', 'providerLat', 'providerLng',
+          'farmerLat', 'farmerLng', 'sharingActive', 'statusNote', 'updatedAt'
+        ])
+        && isValidId(data.bookingId)
+        && isValidId(data.farmerId)
+        && isValidId(data.providerId)
+        && data.providerLat is number && data.providerLat >= -90 && data.providerLat <= 90
+        && data.providerLng is number && data.providerLng >= -180 && data.providerLng <= 180
+        && data.farmerLat is number && data.farmerLat >= -90 && data.farmerLat <= 90
+        && data.farmerLng is number && data.farmerLng >= -180 && data.farmerLng <= 180
+        && data.sharingActive is bool
+        && data.statusNote is string && data.statusNote.size() <= 120
+        && data.updatedAt is timestamp;
+    }
+
+    match /tracking/{bookingId} {
+      allow get: if isSignedIn()
+        && isValidId(bookingId)
+        && (
+          isAdmin()
+          || (resource != null && (existing().farmerId == request.auth.uid || existing().providerId == request.auth.uid))
+          || (resource == null
+              && exists(/databases/$(database)/documents/bookings/$(bookingId))
+              && (
+                get(/databases/$(database)/documents/bookings/$(bookingId)).data.farmerId == request.auth.uid
+                || get(/databases/$(database)/documents/bookings/$(bookingId)).data.providerId == request.auth.uid
+              ))
+        );
+      allow list: if isSignedIn()
+        && (existing().farmerId == request.auth.uid || existing().providerId == request.auth.uid || isAdmin());
+      allow create: if isVerifiedUser()
+        && isValidId(bookingId)
+        && isValidTracking(incoming())
+        && incoming().bookingId == bookingId
+        && exists(/databases/$(database)/documents/bookings/$(bookingId))
+        && get(/databases/$(database)/documents/bookings/$(bookingId)).data.farmerId == incoming().farmerId
+        && get(/databases/$(database)/documents/bookings/$(bookingId)).data.providerId == incoming().providerId
+        && (request.auth.uid == incoming().farmerId || request.auth.uid == incoming().providerId || isAdmin())
+        && incoming().updatedAt == request.time;
+      allow update: if isVerifiedUser()
+        && isValidId(bookingId)
+        && isValidTracking(incoming())
+        && incoming().bookingId == existing().bookingId
+        && incoming().farmerId == existing().farmerId
+        && incoming().providerId == existing().providerId
+        && incoming().updatedAt == request.time
+        && (
+          (request.auth.uid == existing().providerId
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'providerLat', 'providerLng', 'sharingActive', 'statusNote', 'updatedAt'
+            ])
+          )
+          || (request.auth.uid == existing().farmerId
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'farmerLat', 'farmerLng', 'updatedAt'
+            ])
+          )
+          || isAdmin()
+        );
+      allow delete: if isSignedIn()
+        && isValidId(bookingId)
+        && (existing().farmerId == request.auth.uid || existing().providerId == request.auth.uid || isAdmin());
+    }
+
+    // Reviews (1:1 with Completed Bookings)
+    match /reviews/{reviewId} {
+      allow get: if isValidId(reviewId);
+      allow list: if existing().rating >= 1;
+      allow create: if isVerifiedUser()
+        && isValidId(reviewId)
+        && isValidReview(incoming())
+        && incoming().id == reviewId
+        && reviewId == incoming().bookingId
+        && incoming().farmerId == request.auth.uid
+        && get(/databases/$(database)/documents/bookings/$(incoming().bookingId)).data.farmerId == request.auth.uid
+        && get(/databases/$(database)/documents/bookings/$(incoming().bookingId)).data.status == 'completed'
+        && get(/databases/$(database)/documents/bookings/$(incoming().bookingId)).data.hasReview == false
+        && get(/databases/$(database)/documents/bookings/$(incoming().bookingId)).data.serviceId == incoming().serviceId
+        && get(/databases/$(database)/documents/bookings/$(incoming().bookingId)).data.providerId == incoming().providerId
+        && getAfter(/databases/$(database)/documents/bookings/$(incoming().bookingId)).data.hasReview == true
+        && incoming().createdAt == request.time;
+      allow delete: if isSignedIn()
+        && isValidId(reviewId)
+        && (existing().farmerId == request.auth.uid || existing().providerId == request.auth.uid || isAdmin());
+    }
+
+    // Notifications
+    match /notifications/{notificationId} {
+      allow get: if isSignedIn()
+        && isValidId(notificationId)
+        && (existing().recipientId == request.auth.uid || isAdmin());
+      allow list: if isSignedIn()
+        && (existing().recipientId == request.auth.uid || isAdmin());
+      allow create: if isVerifiedUser()
+        && isValidId(notificationId)
+        && isValidNotification(incoming())
+        && incoming().id == notificationId
+        && incoming().senderId == request.auth.uid
+        && incoming().isRead == false
+        && incoming().createdAt == request.time
+        && (
+          incoming().recipientId == request.auth.uid
+          || isAdmin()
+          || (incoming().bookingId != '' && exists(/databases/$(database)/documents/bookings/$(incoming().bookingId)))
+          || (incoming().bookingId != '' && existsAfter(/databases/$(database)/documents/bookings/$(incoming().bookingId)))
+        );
+      allow update: if isSignedIn()
+        && isValidId(notificationId)
+        && isValidNotification(incoming())
+        && existing().recipientId == request.auth.uid
+        && incoming().recipientId == existing().recipientId
+        && incoming().senderId == existing().senderId
+        && incoming().createdAt == existing().createdAt
+        && incoming().isRead == true
+        && incoming().diff(existing()).affectedKeys().hasOnly(['isRead']);
+      allow delete: if isSignedIn()
+        && isValidId(notificationId)
+        && (existing().recipientId == request.auth.uid || isAdmin());
+    }
+
+    // Reports & Complaints
+    match /reports/{reportId} {
+      allow get: if isSignedIn()
+        && isValidId(reportId)
+        && (existing().reporterId == request.auth.uid || isAdmin());
+      allow list: if isSignedIn()
+        && (existing().reporterId == request.auth.uid || isAdmin());
+      allow create: if isVerifiedUser()
+        && isValidId(reportId)
+        && isValidReport(incoming())
+        && incoming().id == reportId
+        && incoming().reporterId == request.auth.uid
+        && incoming().status == 'open'
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isAdmin()
+        && isValidId(reportId)
+        && isValidReport(incoming())
+        && incoming().id == existing().id
+        && incoming().reporterId == existing().reporterId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'adminNote', 'updatedAt']);
+    }
+  }
+}

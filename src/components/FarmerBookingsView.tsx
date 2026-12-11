@@ -1,0 +1,543 @@
+import { useEffect, useMemo, useState } from 'react';
+import {
+  Calendar,
+  CheckCircle2,
+  Clock,
+  LocateFixed,
+  Map as MapIcon,
+  MapPin,
+  Star,
+  X,
+  XCircle,
+} from 'lucide-react';
+import { TranslationBundle } from '../data/i18n';
+import {
+  getHubCoordsForLocation,
+  subscribeToBookingTracking,
+  updateFarmerTrackingLocation,
+} from '../services/firestoreService';
+import { Booking, BookingStatus, LiveTracking, ServiceListing } from '../types/marketplace';
+import { BookingLiveTrackerMap } from './LiveTrackingMap';
+
+interface FarmerBookingsViewProps {
+  t: TranslationBundle;
+  bookings: Booking[];
+  services: ServiceListing[];
+  farmerFallbackLat: number;
+  farmerFallbackLng: number;
+  onCancelBooking: (booking: Booking) => Promise<void>;
+  onSubmitReview: (booking: Booking, rating: number, comment: string) => Promise<void>;
+  onBrowseMarketplace: () => void;
+}
+
+type BookingTab = 'active' | 'completed' | 'cancelled';
+
+export function FarmerBookingsView({
+  t,
+  bookings,
+  services,
+  farmerFallbackLat,
+  farmerFallbackLng,
+  onCancelBooking,
+  onSubmitReview,
+  onBrowseMarketplace,
+}: FarmerBookingsViewProps) {
+  const [tab, setTab] = useState<BookingTab>('active');
+  const [busyId, setBusyId] = useState<string | null>(null);
+  const [actionError, setActionError] = useState<string | null>(null);
+
+  const [expandedMapIds, setExpandedMapIds] = useState<Record<string, boolean>>({});
+  const [trackingByBooking, setTrackingByBooking] = useState<Record<string, LiveTracking | null>>({});
+  const [gpsBusyId, setGpsBusyId] = useState<string | null>(null);
+
+  const [reviewTarget, setReviewTarget] = useState<Booking | null>(null);
+  const [rating, setRating] = useState(5);
+  const [comment, setComment] = useState('');
+  const [reviewError, setReviewError] = useState<string | null>(null);
+
+  const grouped = useMemo(() => {
+    const active = bookings.filter((b) => ['pending', 'accepted', 'active'].includes(b.status));
+    const completed = bookings.filter((b) => b.status === 'completed');
+    const cancelled = bookings.filter((b) => ['cancelled', 'rejected'].includes(b.status));
+    return { active, completed, cancelled };
+  }, [bookings]);
+
+  const unreviewedCompleted = useMemo(
+    () => grouped.completed.filter((b) => !b.hasReview),
+    [grouped.completed],
+  );
+
+  const trackableBookings = useMemo(
+    () => grouped.active.filter((b) => b.status === 'accepted' || b.status === 'active'),
+    [grouped.active],
+  );
+
+  // Subscribe to real-time live provider tracking for accepted/active bookings
+  useEffect(() => {
+    if (trackableBookings.length === 0) return;
+    const unsubs = trackableBookings.map((b) =>
+      subscribeToBookingTracking(b.id, (data) => {
+        setTrackingByBooking((prev) => ({ ...prev, [b.id]: data }));
+      }),
+    );
+    return () => {
+      unsubs.forEach((u) => u());
+    };
+  }, [trackableBookings]);
+
+  const displayed = grouped[tab];
+
+  const statusMeta = (status: BookingStatus) => {
+    switch (status) {
+      case 'pending':
+        return { label: t.bookingsView.statusPending, icon: Clock, cls: 'text-amber-700', step: 1 };
+      case 'accepted':
+        return { label: t.bookingsView.statusAccepted, icon: CheckCircle2, cls: 'text-emerald-700', step: 2 };
+      case 'active':
+        return { label: t.bookingsView.statusActive, icon: Clock, cls: 'text-emerald-800', step: 3 };
+      case 'completed':
+        return { label: t.bookingsView.statusCompleted, icon: CheckCircle2, cls: 'text-emerald-800', step: 4 };
+      case 'rejected':
+        return { label: t.bookingsView.statusRejected, icon: XCircle, cls: 'text-red-700', step: 0 };
+      case 'cancelled':
+        return { label: t.bookingsView.statusCancelled, icon: XCircle, cls: 'text-slate-600', step: 0 };
+    }
+  };
+
+  const handleCancel = async (b: Booking) => {
+    setBusyId(b.id);
+    setActionError(null);
+    try {
+      await onCancelBooking(b);
+      setTab('cancelled');
+    } catch (err) {
+      setActionError(err instanceof Error ? err.message : 'Unable to cancel booking.');
+    } finally {
+      setBusyId(null);
+    }
+  };
+
+  const handleReviewSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!reviewTarget) return;
+    setBusyId(reviewTarget.id);
+    setReviewError(null);
+    try {
+      await onSubmitReview(reviewTarget, rating, comment);
+      setReviewTarget(null);
+      setComment('');
+      setRating(5);
+    } catch (err) {
+      setReviewError(err instanceof Error ? err.message : 'Unable to save review.');
+    } finally {
+      setBusyId(null);
+    }
+  };
+
+  const getFallbackTrackingCoords = (b: Booking) => {
+    const matchedSvc = services.find((s) => s.id === b.serviceId);
+    const hubCoords = getHubCoordsForLocation(b.serviceLocation);
+    const baseFarmerLat = hubCoords.lat || farmerFallbackLat;
+    const baseFarmerLng = hubCoords.lng || farmerFallbackLng;
+    const baseProviderLat = matchedSvc?.lat ?? baseFarmerLat + 0.035;
+    const baseProviderLng = matchedSvc?.lng ?? baseFarmerLng + 0.035;
+    const sameSpot =
+      Math.abs(baseProviderLat - baseFarmerLat) < 0.002 &&
+      Math.abs(baseProviderLng - baseFarmerLng) < 0.002;
+    return {
+      farmerLat: baseFarmerLat,
+      farmerLng: baseFarmerLng,
+      providerLat: sameSpot ? baseProviderLat + 0.035 : baseProviderLat,
+      providerLng: sameSpot ? baseProviderLng + 0.035 : baseProviderLng,
+    };
+  };
+
+  const handleUseMyFieldGps = async (b: Booking) => {
+    setGpsBusyId(b.id);
+    setActionError(null);
+    const fallback = getFallbackTrackingCoords(b);
+
+    const saveFarmerCoords = async (lat: number, lng: number) => {
+      try {
+        await updateFarmerTrackingLocation({
+          booking: b,
+          farmerLat: lat,
+          farmerLng: lng,
+          fallbackProviderLat: fallback.providerLat,
+          fallbackProviderLng: fallback.providerLng,
+        });
+      } catch (err) {
+        setActionError(err instanceof Error ? err.message : 'Unable to update field location.');
+      } finally {
+        setGpsBusyId(null);
+      }
+    };
+
+    if ('geolocation' in navigator) {
+      navigator.geolocation.getCurrentPosition(
+        (pos) => {
+          void saveFarmerCoords(pos.coords.latitude, pos.coords.longitude);
+        },
+        () => {
+          void saveFarmerCoords(fallback.farmerLat, fallback.farmerLng);
+        },
+        { enableHighAccuracy: true, timeout: 4000, maximumAge: 10000 },
+      );
+    } else {
+      await saveFarmerCoords(fallback.farmerLat, fallback.farmerLng);
+    }
+  };
+
+  const renderProgress = (step: number) => {
+    if (step === 0) return null;
+    const steps = [
+      { idx: 1, label: t.bookingsView.stepRequested },
+      { idx: 2, label: t.bookingsView.stepAccepted },
+      { idx: 3, label: t.bookingsView.stepStarted },
+      { idx: 4, label: t.bookingsView.stepCompleted },
+    ];
+    return (
+      <div className="flex flex-wrap items-center gap-2 pt-1 text-[11px]">
+        {steps.map((st, i) => (
+          <div key={st.idx} className="flex items-center gap-2">
+            <span
+              className={`font-medium ${
+                step >= st.idx ? 'text-emerald-800' : 'text-[#4A5951]/60'
+              }`}
+            >
+              {st.idx}. {st.label}
+            </span>
+            {i < steps.length - 1 && (
+              <span aria-hidden="true" className="text-[#E2E8E4]">
+                —
+              </span>
+            )}
+          </div>
+        ))}
+      </div>
+    );
+  };
+
+  return (
+    <div className="max-w-[1280px] mx-auto px-4 sm:px-6 py-8 space-y-6">
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pb-5 border-b border-[#E2E8E4]">
+        <div>
+          <h1 className="text-2xl font-bold text-[#111C16]">{t.bookingsView.title}</h1>
+          <p className="text-sm text-[#4A5951] mt-1">{t.bookingsView.subtitle}</p>
+        </div>
+
+        <div className="flex items-center gap-1 p-1 bg-white border border-[#E2E8E4] rounded-lg self-start">
+          {(['active', 'completed', 'cancelled'] as BookingTab[]).map((key) => (
+            <button
+              key={key}
+              type="button"
+              onClick={() => setTab(key)}
+              className={`px-3.5 py-2 text-xs font-medium rounded-md transition-colors whitespace-nowrap cursor-pointer ${
+                tab === key
+                  ? 'bg-emerald-700 text-white'
+                  : 'text-[#4A5951] hover:text-[#111C16]'
+              }`}
+            >
+              <span>{t.bookingsView[key]}</span>{' '}
+              <span className="font-mono-num">({grouped[key].length})</span>
+            </button>
+          ))}
+        </div>
+      </div>
+
+      {/* Direct-to-Rate Prompt as soon as Provider completes work */}
+      {unreviewedCompleted.length > 0 && (
+        <div className="bg-emerald-50 border border-emerald-700/30 rounded-xl p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div>
+            <div className="text-sm font-bold text-emerald-950">
+              {t.bookingsView.readyToRateTitle} ({unreviewedCompleted.length})
+            </div>
+            <p className="text-xs text-emerald-900 mt-0.5">
+              {t.bookingsView.readyToRateHint}
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={() => {
+              const target = unreviewedCompleted[0];
+              setTab('completed');
+              setReviewTarget(target);
+              setReviewError(null);
+              setRating(5);
+              setComment('');
+            }}
+            className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold bg-emerald-700 text-white rounded-lg hover:bg-emerald-800 shrink-0 cursor-pointer"
+          >
+            <Star className="w-3.5 h-3.5 fill-white" />
+            <span>{t.bookingsView.rateReview}</span>
+          </button>
+        </div>
+      )}
+
+      {actionError && (
+        <div className="p-3.5 bg-red-50 border border-red-200 rounded-xl text-xs font-medium text-red-800">
+          {actionError}
+        </div>
+      )}
+
+      {displayed.length === 0 ? (
+        <div className="bg-white border border-[#E2E8E4] rounded-xl p-12 text-center">
+          <p className="text-base font-semibold text-[#111C16]">{t.bookingsView.noBookings}</p>
+          <p className="text-sm text-[#4A5951] mt-1">{t.bookingsView.noBookingsHint}</p>
+          <button
+            type="button"
+            onClick={onBrowseMarketplace}
+            className="mt-4 px-5 py-2.5 text-sm font-medium bg-emerald-700 text-white rounded-lg hover:bg-emerald-800 cursor-pointer"
+          >
+            {t.bookingsView.browseServices}
+          </button>
+        </div>
+      ) : (
+        <div className="space-y-4">
+          {displayed.map((b, index) => {
+            const meta = statusMeta(b.status);
+            const StatusIcon = meta.icon;
+            const canCancel = b.status === 'pending' || b.status === 'accepted';
+            const canTrack = b.status === 'accepted' || b.status === 'active';
+            const canReview = b.status === 'completed' && !b.hasReview;
+            const unitLabel = t.priceUnits[b.priceUnit as keyof typeof t.priceUnits] ?? b.priceUnit;
+
+            const isMapOpen = expandedMapIds[b.id] ?? (canTrack && index === 0);
+            const fallbackCoords = getFallbackTrackingCoords(b);
+            const liveTrack = trackingByBooking[b.id];
+            const providerLat = liveTrack?.providerLat ?? fallbackCoords.providerLat;
+            const providerLng = liveTrack?.providerLng ?? fallbackCoords.providerLng;
+            const farmerLat = liveTrack?.farmerLat ?? fallbackCoords.farmerLat;
+            const farmerLng = liveTrack?.farmerLng ?? fallbackCoords.farmerLng;
+
+            return (
+              <div
+                key={b.id}
+                className="bg-white border border-[#E2E8E4] rounded-xl p-5 space-y-4"
+              >
+                <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-5">
+                  <div className="space-y-2">
+                    <div className="flex flex-wrap items-center gap-2 text-xs">
+                      <span className={`inline-flex items-center gap-1.5 font-semibold ${meta.cls}`}>
+                        <StatusIcon className="w-4 h-4" />
+                        <span>{meta.label}</span>
+                      </span>
+                      <span aria-hidden="true" className="text-[#4A5951]">·</span>
+                      <span className="text-[#4A5951]">{b.categoryName}</span>
+                    </div>
+
+                    <h2 className="text-base font-semibold text-[#111C16]">{b.serviceTitle}</h2>
+
+                    <div className="flex flex-wrap items-center gap-4 text-xs text-[#4A5951]">
+                      <span>
+                        {t.bookingModal.provider}: <strong className="text-[#111C16]">{b.providerName}</strong>
+                      </span>
+                      <span className="inline-flex items-center gap-1">
+                        <Calendar className="w-3.5 h-3.5" />
+                        <span className="font-mono-num">{b.scheduledDate}</span>
+                        <span>({b.scheduledTime})</span>
+                      </span>
+                      <span className="inline-flex items-center gap-1">
+                        <MapPin className="w-3.5 h-3.5" />
+                        <span>{b.serviceLocation}</span>
+                      </span>
+                    </div>
+
+                    {renderProgress(meta.step)}
+                  </div>
+
+                  <div className="flex flex-wrap items-center justify-between lg:justify-end gap-4 pt-4 lg:pt-0 border-t lg:border-t-0 border-[#E2E8E4]">
+                    <div className="text-left lg:text-right">
+                      <div className="font-mono-num text-lg font-bold text-[#111C16]">
+                        ₹{b.totalAmount.toLocaleString('en-IN')}
+                      </div>
+                      <div className="text-xs text-[#4A5951] tabular-nums">
+                        {b.quantity} {unitLabel} × ₹{b.unitPrice.toLocaleString('en-IN')} ·{' '}
+                        {b.paymentStatus === 'paid_test'
+                          ? t.bookingsView.paidOnlineLabel
+                          : b.paymentStatus === 'refunded'
+                            ? t.bookingsView.refundedLabel
+                            : t.bookingsView.payOnSpotLabel}
+                      </div>
+                    </div>
+
+                    <div className="flex flex-wrap items-center gap-2">
+                      {canTrack && (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setExpandedMapIds((prev) => ({ ...prev, [b.id]: !isMapOpen }))
+                          }
+                          className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold bg-emerald-50 border border-emerald-700/30 text-emerald-900 rounded-lg hover:bg-emerald-100 cursor-pointer"
+                        >
+                          <MapIcon className="w-3.5 h-3.5" />
+                          <span>{isMapOpen ? t.mapTracking.hideMap : t.mapTracking.trackOnMap}</span>
+                        </button>
+                      )}
+
+                      {canCancel && (
+                        <button
+                          type="button"
+                          disabled={busyId === b.id}
+                          onClick={() => handleCancel(b)}
+                          className="px-4 py-2 text-xs font-medium border border-[#E2E8E4] text-red-700 rounded-lg hover:bg-red-50 disabled:opacity-50 cursor-pointer"
+                        >
+                          {busyId === b.id ? t.bookingsView.cancelling : t.bookingsView.cancelBooking}
+                        </button>
+                      )}
+
+                      {canReview && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setReviewTarget(b);
+                            setReviewError(null);
+                            setRating(5);
+                            setComment('');
+                          }}
+                          className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold bg-emerald-700 text-white rounded-lg hover:bg-emerald-800 cursor-pointer"
+                        >
+                          <Star className="w-3.5 h-3.5 fill-white" />
+                          <span>{t.bookingsView.rateReview}</span>
+                        </button>
+                      )}
+
+                      {b.status === 'completed' && b.hasReview && (
+                        <span className="text-xs font-medium text-emerald-800">
+                          {t.bookingsView.reviewSubmitted}
+                        </span>
+                      )}
+                    </div>
+                  </div>
+                </div>
+
+                {/* Live Google Map Provider Tracker */}
+                {canTrack && isMapOpen && (
+                  <div className="pt-4 border-t border-[#E2E8E4] space-y-3">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <h3 className="text-sm font-semibold text-[#111C16]">
+                        {t.mapTracking.liveTrackingTitle}
+                      </h3>
+                      <button
+                        type="button"
+                        disabled={gpsBusyId === b.id}
+                        onClick={() => handleUseMyFieldGps(b)}
+                        className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium bg-[#F7F9F7] border border-[#E2E8E4] text-[#111C16] rounded-lg hover:bg-slate-100 disabled:opacity-50 cursor-pointer"
+                      >
+                        <LocateFixed className="w-3.5 h-3.5 text-emerald-700" />
+                        <span>{t.mapTracking.useFieldGps}</span>
+                      </button>
+                    </div>
+
+                    <BookingLiveTrackerMap
+                      t={t}
+                      providerLat={providerLat}
+                      providerLng={providerLng}
+                      farmerLat={farmerLat}
+                      farmerLng={farmerLng}
+                      providerName={b.providerName}
+                      serviceTitle={b.serviceTitle}
+                      farmerLocationLabel={b.serviceLocation}
+                      sharingActive={Boolean(liveTrack?.sharingActive)}
+                      statusNote={liveTrack?.statusNote}
+                    />
+                  </div>
+                )}
+              </div>
+            );
+          })}
+        </div>
+      )}
+
+      {/* Rating & Review Modal */}
+      {reviewTarget && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          className="fixed inset-0 z-50 bg-black/50 flex items-center justify-center p-4"
+        >
+          <form
+            onSubmit={handleReviewSubmit}
+            className="bg-white border border-[#E2E8E4] rounded-xl max-w-md w-full p-6 space-y-4"
+          >
+            <div className="flex items-center justify-between">
+              <h3 className="text-base font-bold text-[#111C16]">{t.bookingsView.rateReview}</h3>
+              <button
+                type="button"
+                onClick={() => setReviewTarget(null)}
+                className="p-1 text-[#4A5951] hover:text-[#111C16] cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <p className="text-xs text-[#4A5951]">
+              <strong>{reviewTarget.providerName}</strong> ({reviewTarget.serviceTitle})
+            </p>
+
+            {reviewError && (
+              <div className="p-2.5 bg-red-50 border border-red-200 text-xs text-red-800 rounded-lg">
+                {reviewError}
+              </div>
+            )}
+
+            <div>
+              <label className="block text-xs font-medium text-[#111C16] mb-1.5">
+                {t.bookingsView.ratingLabel}
+              </label>
+              <div className="flex items-center gap-2">
+                {[1, 2, 3, 4, 5].map((star) => (
+                  <button
+                    key={star}
+                    type="button"
+                    onClick={() => setRating(star)}
+                    className={`p-2 rounded-lg border cursor-pointer ${
+                      rating >= star
+                        ? 'border-amber-400 bg-amber-50 text-amber-600'
+                        : 'border-[#E2E8E4] text-slate-400'
+                    }`}
+                  >
+                    <Star className={`w-4 h-4 ${rating >= star ? 'fill-amber-500' : ''}`} />
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <div>
+              <label className="block text-xs font-medium text-[#111C16] mb-1">
+                {t.bookingsView.reviewLabel}
+              </label>
+              <textarea
+                required
+                minLength={5}
+                maxLength={600}
+                rows={3}
+                value={comment}
+                onChange={(e) => setComment(e.target.value)}
+                placeholder={t.bookingsView.reviewPlaceholder}
+                className="w-full px-3 py-2 border border-[#E2E8E4] rounded-lg text-sm"
+              />
+            </div>
+
+            <div className="flex justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setReviewTarget(null)}
+                className="px-3.5 py-2 text-xs font-medium border border-[#E2E8E4] rounded-lg cursor-pointer"
+              >
+                {t.bookingsView.cancelLabel}
+              </button>
+              <button
+                type="submit"
+                disabled={busyId === reviewTarget.id}
+                className="px-4 py-2 text-xs font-medium bg-emerald-700 text-white rounded-lg hover:bg-emerald-800 disabled:opacity-50 cursor-pointer"
+              >
+                {busyId === reviewTarget.id ? t.bookingsView.savingLabel : t.bookingsView.submitLabel}
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
+    </div>
+  );
+}
