@@ -8,6 +8,7 @@ import {
   onSnapshot,
   orderBy,
   query,
+  runTransaction,
   serverTimestamp,
   setDoc,
   updateDoc,
@@ -15,19 +16,23 @@ import {
   writeBatch,
 } from 'firebase/firestore';
 import { DEFAULT_CATEGORIES, LOCATION_HUBS, SAMPLE_MARKETPLACE_SERVICES } from '../data/catalog';
+import { buildDemoFarmerDataset, buildDemoProviderDataset } from '../data/demoData';
 import { auth, BOOTSTRAP_ADMIN_EMAIL, db, handleFirestoreError, OperationType } from '../lib/firebase';
 import {
   AppNotification,
   BLUEPRINT_LIMITS,
   Booking,
   BookingStatus,
+  ListingType,
   LiveTracking,
   NotificationType,
   PaymentStatus,
   PreferredLanguage,
+  PriceUnit,
   Report,
   ReportStatus,
   Review,
+  SavedAddress,
   ServiceCategory,
   ServiceListing,
   UserPrivateInfo,
@@ -41,6 +46,43 @@ import {
 export function makeId(prefix: string): string {
   const rand = Math.random().toString(36).slice(2, 8);
   return sanitizeId(`${prefix}_${Date.now()}_${rand}`);
+}
+
+export async function compressImageToDataUrl(file: File, maxDim = 640, quality = 0.72): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onerror = () => reject(new Error('Failed to read image file.'));
+    reader.onload = () => {
+      const img = new Image();
+      img.onerror = () => reject(new Error('Invalid image format.'));
+      img.onload = () => {
+        let targetMax = maxDim;
+        for (const attemptQuality of [quality, 0.55, 0.4, 0.28]) {
+          const scale = Math.min(1, targetMax / Math.max(img.width, img.height));
+          const width = Math.max(1, Math.round(img.width * scale));
+          const height = Math.max(1, Math.round(img.height * scale));
+          const canvas = document.createElement('canvas');
+          canvas.width = width;
+          canvas.height = height;
+          const ctx = canvas.getContext('2d');
+          if (!ctx) {
+            reject(new Error('Unable to process image.'));
+            return;
+          }
+          ctx.drawImage(img, 0, 0, width, height);
+          const dataUrl = canvas.toDataURL('image/jpeg', attemptQuality);
+          if (dataUrl.length <= BLUEPRINT_LIMITS.PHOTO_ITEM_MAX) {
+            resolve(dataUrl);
+            return;
+          }
+          targetMax = Math.max(240, Math.round(targetMax * 0.72));
+        }
+        reject(new Error('Image is too large even after compression. Please choose a smaller photo.'));
+      };
+      img.src = String(reader.result);
+    };
+    reader.readAsDataURL(file);
+  });
 }
 
 export async function checkIsAdmin(uid: string, email: string | null, emailVerified: boolean): Promise<boolean> {
@@ -71,12 +113,145 @@ export async function fetchUserProfile(uid: string): Promise<{
   }
 }
 
+export async function fetchUserAddresses(uid: string): Promise<SavedAddress[]> {
+  try {
+    const q = query(
+      collection(db, 'users', uid, 'addresses'),
+      where('uid', '==', uid),
+      limit(30),
+    );
+    const snap = await getDocs(q);
+    return snap.docs.map((d) => d.data() as SavedAddress);
+  } catch (error) {
+    handleFirestoreError(error, OperationType.LIST, `users/${uid}/addresses`);
+  }
+}
+
+export async function saveUserAddress(params: {
+  uid: string;
+  existing?: SavedAddress | null;
+  existingAddresses: SavedAddress[];
+  roleType: UserRole;
+  label: string;
+  surveyOrHouseNo: string;
+  village: string;
+  taluk: string;
+  district: string;
+  pincode: string;
+  landmark: string;
+  landAreaNote: string;
+  lat: number;
+  lng: number;
+  isDefault: boolean;
+}): Promise<string> {
+  const id = params.existing ? params.existing.id : makeId('addr');
+  const addrPath = `users/${params.uid}/addresses/${id}`;
+  try {
+    const batch = writeBatch(db);
+    const ref = doc(db, 'users', params.uid, 'addresses', id);
+
+    if (params.isDefault) {
+      params.existingAddresses
+        .filter((a) => a.id !== id && a.roleType === params.roleType && a.isDefault)
+        .forEach((other) => {
+          batch.update(doc(db, 'users', params.uid, 'addresses', other.id), {
+            isDefault: false,
+            updatedAt: serverTimestamp(),
+          });
+        });
+    }
+
+    const cleanDistrict = clampStr(params.district, BLUEPRINT_LIMITS.DISTRICT_MAX);
+    const safeDistrict = cleanDistrict.length >= 2 ? cleanDistrict : 'Mandya';
+    const cleanVillage = clampStr(params.village, BLUEPRINT_LIMITS.ADDR_VILLAGE_MAX);
+    const safeVillage = cleanVillage.length >= 2 ? cleanVillage : safeDistrict;
+    const cleanLabel = clampStr(params.label, BLUEPRINT_LIMITS.ADDR_LABEL_MAX) || 'Farm Address';
+    const rawLat = Number(params.lat);
+    const rawLng = Number(params.lng);
+    const safeLat = Number.isFinite(rawLat) ? Math.max(-90, Math.min(90, rawLat)) : 12.5218;
+    const safeLng = Number.isFinite(rawLng) ? Math.max(-180, Math.min(180, rawLng)) : 76.8951;
+
+    const baseFields = {
+      roleType: params.roleType,
+      label: cleanLabel,
+      surveyOrHouseNo: clampStr(params.surveyOrHouseNo, BLUEPRINT_LIMITS.ADDR_SURVEY_MAX),
+      village: safeVillage,
+      taluk: clampStr(params.taluk, BLUEPRINT_LIMITS.ADDR_TALUK_MAX),
+      district: safeDistrict,
+      pincode: clampStr(params.pincode, BLUEPRINT_LIMITS.ADDR_PINCODE_MAX),
+      landmark: clampStr(params.landmark, BLUEPRINT_LIMITS.ADDR_LANDMARK_MAX),
+      landAreaNote: clampStr(params.landAreaNote, BLUEPRINT_LIMITS.ADDR_LAND_NOTE_MAX),
+      lat: safeLat,
+      lng: safeLng,
+      isDefault: Boolean(params.isDefault),
+      updatedAt: serverTimestamp(),
+    };
+
+    if (!params.existing) {
+      batch.set(ref, {
+        id,
+        uid: params.uid,
+        ...baseFields,
+        createdAt: serverTimestamp(),
+      });
+    } else {
+      batch.update(ref, baseFields);
+    }
+
+    await batch.commit();
+    return id;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, addrPath);
+  }
+}
+
+export async function setDefaultUserAddress(params: {
+  uid: string;
+  addressId: string;
+  roleType: UserRole;
+  existingAddresses: SavedAddress[];
+}): Promise<void> {
+  try {
+    const batch = writeBatch(db);
+    params.existingAddresses
+      .filter((a) => a.roleType === params.roleType)
+      .forEach((a) => {
+        const shouldBeDefault = a.id === params.addressId;
+        if (a.isDefault !== shouldBeDefault) {
+          batch.update(doc(db, 'users', params.uid, 'addresses', a.id), {
+            isDefault: shouldBeDefault,
+            updatedAt: serverTimestamp(),
+          });
+        }
+      });
+    await batch.commit();
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, `users/${params.uid}/addresses/${params.addressId}`);
+  }
+}
+
+export async function deleteUserAddress(uid: string, addressId: string): Promise<void> {
+  try {
+    await deleteDoc(doc(db, 'users', uid, 'addresses', addressId));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, `users/${uid}/addresses/${addressId}`);
+  }
+}
+
 export async function saveUserProfile(params: {
   uid: string;
   existingProfile: UserProfile | null;
   displayName: string;
   photoUrl: string;
   role: UserRole;
+  allowedRoles?: UserRole[];
+  farmerDisplayName?: string;
+  farmerLocation?: string;
+  farmerDistrict?: string;
+  providerDisplayName?: string;
+  providerPhotoUrl?: string;
+  providerLocation?: string;
+  providerDistrict?: string;
   location: string;
   district: string;
   preferredLanguage: PreferredLanguage;
@@ -86,6 +261,7 @@ export async function saveUserProfile(params: {
   licenceNumber: string;
   email: string;
   phone: string;
+  providerPhone?: string;
   address: string;
 }): Promise<void> {
   const userPath = `users/${params.uid}`;
@@ -104,13 +280,70 @@ export async function saveUserProfile(params: {
             ? 'rejected'
             : 'none';
 
+    const existingAllowed =
+      params.existingProfile?.allowedRoles && params.existingProfile.allowedRoles.length > 0
+        ? params.existingProfile.allowedRoles
+        : params.existingProfile
+          ? [params.existingProfile.role]
+          : undefined;
+
+    const resolvedAllowedRoles: UserRole[] = existingAllowed
+      ? existingAllowed
+      : params.allowedRoles && params.allowedRoles.length > 0
+        ? Array.from(new Set(params.allowedRoles))
+        : [params.role];
+
+    const safeRole: UserRole = resolvedAllowedRoles.includes(params.role)
+      ? params.role
+      : resolvedAllowedRoles[0];
+
+    const resolvedFarmerName = clampStr(
+      params.farmerDisplayName ??
+        params.existingProfile?.farmerDisplayName ??
+        (safeRole === 'farmer' ? params.displayName : params.existingProfile?.displayName || params.displayName || 'Farmer'),
+      BLUEPRINT_LIMITS.DISPLAY_NAME_MAX,
+    );
+
+    const resolvedProviderName = clampStr(
+      params.providerDisplayName ??
+        params.existingProfile?.providerDisplayName ??
+        (params.businessName || (safeRole === 'provider' ? params.displayName : '')),
+      BLUEPRINT_LIMITS.DISPLAY_NAME_MAX,
+    );
+
     const profilePayload = {
       uid: params.uid,
-      displayName: clampStr(params.displayName || 'AgriConnect User', BLUEPRINT_LIMITS.DISPLAY_NAME_MAX),
+      displayName: clampStr(
+        params.displayName.trim() || resolvedFarmerName || 'AgriConnect User',
+        BLUEPRINT_LIMITS.DISPLAY_NAME_MAX,
+      ),
       photoUrl: clampStr(params.photoUrl, BLUEPRINT_LIMITS.PHOTO_URL_MAX),
-      role: params.role,
-      location: clampStr(params.location || 'Mandya Central', BLUEPRINT_LIMITS.LOCATION_MAX),
-      district: clampStr(params.district || 'Mandya', BLUEPRINT_LIMITS.DISTRICT_MAX),
+      role: safeRole,
+      allowedRoles: resolvedAllowedRoles,
+      farmerDisplayName: resolvedFarmerName,
+      farmerLocation: clampStr(
+        params.farmerLocation ?? params.existingProfile?.farmerLocation ?? params.location,
+        BLUEPRINT_LIMITS.LOCATION_MAX,
+      ),
+      farmerDistrict: clampStr(
+        params.farmerDistrict ?? params.existingProfile?.farmerDistrict ?? params.district,
+        BLUEPRINT_LIMITS.DISTRICT_MAX,
+      ),
+      providerDisplayName: resolvedProviderName,
+      providerPhotoUrl: clampStr(
+        params.providerPhotoUrl ?? params.existingProfile?.providerPhotoUrl ?? params.photoUrl,
+        BLUEPRINT_LIMITS.PHOTO_URL_MAX,
+      ),
+      providerLocation: clampStr(
+        params.providerLocation ?? params.existingProfile?.providerLocation ?? params.location,
+        BLUEPRINT_LIMITS.LOCATION_MAX,
+      ),
+      providerDistrict: clampStr(
+        params.providerDistrict ?? params.existingProfile?.providerDistrict ?? params.district,
+        BLUEPRINT_LIMITS.DISTRICT_MAX,
+      ),
+      location: clampStr(params.location.trim() || 'Mandya Central', BLUEPRINT_LIMITS.LOCATION_MAX),
+      district: clampStr(params.district.trim() || 'Mandya', BLUEPRINT_LIMITS.DISTRICT_MAX),
       preferredLanguage: params.preferredLanguage,
       businessName: clampStr(params.businessName, BLUEPRINT_LIMITS.BUSINESS_NAME_MAX),
       verificationStatus: safeStatus,
@@ -127,6 +360,14 @@ export async function saveUserProfile(params: {
         displayName: profilePayload.displayName,
         photoUrl: profilePayload.photoUrl,
         role: profilePayload.role,
+        ...(params.existingProfile.allowedRoles ? { allowedRoles: profilePayload.allowedRoles } : {}),
+        farmerDisplayName: profilePayload.farmerDisplayName,
+        farmerLocation: profilePayload.farmerLocation,
+        farmerDistrict: profilePayload.farmerDistrict,
+        providerDisplayName: profilePayload.providerDisplayName,
+        providerPhotoUrl: profilePayload.providerPhotoUrl,
+        providerLocation: profilePayload.providerLocation,
+        providerDistrict: profilePayload.providerDistrict,
         location: profilePayload.location,
         district: profilePayload.district,
         preferredLanguage: profilePayload.preferredLanguage,
@@ -142,6 +383,7 @@ export async function saveUserProfile(params: {
       uid: params.uid,
       email: clampStr(params.email, BLUEPRINT_LIMITS.EMAIL_MAX),
       phone: clampStr(params.phone, BLUEPRINT_LIMITS.PHONE_MAX),
+      providerPhone: clampStr(params.providerPhone ?? params.phone, BLUEPRINT_LIMITS.PHONE_MAX),
       address: clampStr(params.address, BLUEPRINT_LIMITS.ADDRESS_MAX),
       updatedAt: serverTimestamp(),
     });
@@ -167,12 +409,29 @@ export async function fetchCategories(includeInactive = false): Promise<ServiceC
 
 export async function fetchActiveServices(): Promise<ServiceListing[]> {
   try {
-    const q = query(collection(db, 'services'), where('isActive', '==', true), limit(60));
+    const q = query(collection(db, 'services'), where('isActive', '==', true), limit(100));
     const snap = await getDocs(q);
     return snap.docs.map((d) => d.data() as ServiceListing);
   } catch (error) {
     handleFirestoreError(error, OperationType.LIST, 'services');
   }
+}
+
+export function subscribeToActiveServices(
+  onUpdate: (items: ServiceListing[]) => void,
+  onError?: (err: unknown) => void,
+): () => void {
+  const q = query(collection(db, 'services'), where('isActive', '==', true), limit(100));
+  return onSnapshot(
+    q,
+    (snap) => {
+      onUpdate(snap.docs.map((d) => d.data() as ServiceListing));
+    },
+    (error) => {
+      if (onError) onError(error);
+      else handleFirestoreError(error, OperationType.LIST, 'services');
+    },
+  );
 }
 
 export async function fetchAllServicesAdmin(): Promise<ServiceListing[]> {
@@ -200,68 +459,94 @@ export async function createOrUpdateService(params: {
   providerId: string;
   providerName: string;
   providerVerified: boolean;
+  listingType?: ListingType;
   categoryId: string;
   categoryName: string;
   subcategory: string;
   title: string;
+  brand?: string;
+  horsepower?: number;
+  tractorCategory?: string;
   description: string;
   price: number;
-  priceUnit: ServiceListing['priceUnit'];
+  priceUnit: PriceUnit;
+  pricePerHour?: number;
+  pricePerAcre?: number;
+  pricePerDay?: number;
+  additionalCharges?: string;
   location: string;
   district: string;
   lat: number;
   lng: number;
+  coverageRadiusKm?: number;
   equipmentDetails: string;
   licenceInfo: string;
   imageKey: string;
+  photoUrls?: string[];
   isAvailable: boolean;
+  isDisabled?: boolean;
 }): Promise<string> {
   const id = params.existing ? params.existing.id : makeId('svc');
+  const cleanPhotos = (params.photoUrls ?? [])
+    .filter((u): u is string => typeof u === 'string' && u.trim().length > 0)
+    .slice(0, BLUEPRINT_LIMITS.PHOTO_ARRAY_MAX)
+    .map((u) => u.slice(0, BLUEPRINT_LIMITS.PHOTO_ITEM_MAX));
+
+  const resolvedListingType: ListingType =
+    params.listingType ?? (params.categoryId === 'tractor' ? 'tractor' : 'service');
+
+  const rawSvcLat = Number(params.lat);
+  const rawSvcLng = Number(params.lng);
+  const safeSvcLat = Number.isFinite(rawSvcLat) ? Math.max(-90, Math.min(90, rawSvcLat)) : 12.5218;
+  const safeSvcLng = Number.isFinite(rawSvcLng) ? Math.max(-180, Math.min(180, rawSvcLng)) : 76.8951;
+  const cleanLoc = clampStr(params.location, BLUEPRINT_LIMITS.LOCATION_MAX);
+  const cleanDist = clampStr(params.district, BLUEPRINT_LIMITS.DISTRICT_MAX);
+
+  const payloadFields = {
+    providerName: clampStr(params.providerName, BLUEPRINT_LIMITS.DISPLAY_NAME_MAX) || 'Service Provider',
+    listingType: resolvedListingType,
+    categoryId: sanitizeId(params.categoryId),
+    categoryName: clampStr(params.categoryName, BLUEPRINT_LIMITS.CATEGORY_NAME_MAX) || 'Tractor',
+    subcategory: clampStr(params.subcategory, BLUEPRINT_LIMITS.CATEGORY_NAME_MAX),
+    title: clampStr(params.title, BLUEPRINT_LIMITS.SERVICE_TITLE_MAX),
+    brand: clampStr(params.brand ?? '', BLUEPRINT_LIMITS.BRAND_MAX),
+    horsepower: Math.max(0, Math.min(1000, Number(params.horsepower) || 0)),
+    tractorCategory: clampStr(params.tractorCategory ?? '', BLUEPRINT_LIMITS.TRACTOR_CAT_MAX),
+    description: clampStr(params.description, BLUEPRINT_LIMITS.SERVICE_DESC_MAX),
+    price: Math.max(0, Number(params.price) || 0),
+    priceUnit: params.priceUnit,
+    pricePerHour: Math.max(0, Number(params.pricePerHour) || 0),
+    pricePerAcre: Math.max(0, Number(params.pricePerAcre) || 0),
+    pricePerDay: Math.max(0, Number(params.pricePerDay) || 0),
+    additionalCharges: clampStr(params.additionalCharges ?? '', BLUEPRINT_LIMITS.ADDITIONAL_CHARGES_MAX),
+    location: cleanLoc.length >= 2 ? cleanLoc : 'Mandya Central',
+    district: cleanDist.length >= 2 ? cleanDist : 'Mandya',
+    lat: safeSvcLat,
+    lng: safeSvcLng,
+    coverageRadiusKm: Math.max(1, Math.min(500, Number(params.coverageRadiusKm) || 25)),
+    equipmentDetails: clampStr(params.equipmentDetails, BLUEPRINT_LIMITS.EQUIPMENT_MAX),
+    licenceInfo: clampStr(params.licenceInfo, BLUEPRINT_LIMITS.LICENCE_MAX),
+    imageKey: clampStr(params.imageKey, 200),
+    photoUrls: cleanPhotos,
+    isAvailable: params.isAvailable,
+    isDisabled: Boolean(params.isDisabled),
+  };
+
   try {
     const ref = doc(db, 'services', id);
     if (!params.existing) {
       await setDoc(ref, {
         id,
         providerId: params.providerId,
-        providerName: clampStr(params.providerName, BLUEPRINT_LIMITS.DISPLAY_NAME_MAX),
         providerVerified: params.providerVerified,
-        categoryId: sanitizeId(params.categoryId),
-        categoryName: clampStr(params.categoryName, BLUEPRINT_LIMITS.CATEGORY_NAME_MAX),
-        subcategory: clampStr(params.subcategory, BLUEPRINT_LIMITS.CATEGORY_NAME_MAX),
-        title: clampStr(params.title, BLUEPRINT_LIMITS.SERVICE_TITLE_MAX),
-        description: clampStr(params.description, BLUEPRINT_LIMITS.SERVICE_DESC_MAX),
-        price: Math.max(0, Number(params.price) || 0),
-        priceUnit: params.priceUnit,
-        location: clampStr(params.location, BLUEPRINT_LIMITS.LOCATION_MAX),
-        district: clampStr(params.district, BLUEPRINT_LIMITS.DISTRICT_MAX),
-        lat: Number(params.lat) || 12.5218,
-        lng: Number(params.lng) || 76.8951,
-        equipmentDetails: clampStr(params.equipmentDetails, BLUEPRINT_LIMITS.EQUIPMENT_MAX),
-        licenceInfo: clampStr(params.licenceInfo, BLUEPRINT_LIMITS.LICENCE_MAX),
-        imageKey: clampStr(params.imageKey, 200),
-        isAvailable: params.isAvailable,
+        ...payloadFields,
         isActive: true,
         createdAt: serverTimestamp(),
         updatedAt: serverTimestamp(),
       });
     } else {
       await updateDoc(ref, {
-        providerName: clampStr(params.providerName, BLUEPRINT_LIMITS.DISPLAY_NAME_MAX),
-        categoryId: sanitizeId(params.categoryId),
-        categoryName: clampStr(params.categoryName, BLUEPRINT_LIMITS.CATEGORY_NAME_MAX),
-        subcategory: clampStr(params.subcategory, BLUEPRINT_LIMITS.CATEGORY_NAME_MAX),
-        title: clampStr(params.title, BLUEPRINT_LIMITS.SERVICE_TITLE_MAX),
-        description: clampStr(params.description, BLUEPRINT_LIMITS.SERVICE_DESC_MAX),
-        price: Math.max(0, Number(params.price) || 0),
-        priceUnit: params.priceUnit,
-        location: clampStr(params.location, BLUEPRINT_LIMITS.LOCATION_MAX),
-        district: clampStr(params.district, BLUEPRINT_LIMITS.DISTRICT_MAX),
-        lat: Number(params.lat) || 12.5218,
-        lng: Number(params.lng) || 76.8951,
-        equipmentDetails: clampStr(params.equipmentDetails, BLUEPRINT_LIMITS.EQUIPMENT_MAX),
-        licenceInfo: clampStr(params.licenceInfo, BLUEPRINT_LIMITS.LICENCE_MAX),
-        imageKey: clampStr(params.imageKey, 200),
-        isAvailable: params.isAvailable,
+        ...payloadFields,
         updatedAt: serverTimestamp(),
       });
     }
@@ -282,6 +567,17 @@ export async function toggleServiceAvailability(serviceId: string, isAvailable: 
   }
 }
 
+export async function toggleServiceDisabled(serviceId: string, isDisabled: boolean): Promise<void> {
+  try {
+    await updateDoc(doc(db, 'services', serviceId), {
+      isDisabled,
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, `services/${serviceId}`);
+  }
+}
+
 export async function removeService(serviceId: string): Promise<void> {
   try {
     await deleteDoc(doc(db, 'services', serviceId));
@@ -294,10 +590,18 @@ function timestampMillis(ts: unknown): number {
   if (ts && typeof ts === 'object' && 'toMillis' in ts && typeof (ts as { toMillis: () => number }).toMillis === 'function') {
     return (ts as { toMillis: () => number }).toMillis();
   }
+  if (typeof ts === 'string') {
+    const parsed = Date.parse(ts);
+    return Number.isNaN(parsed) ? 0 : parsed;
+  }
   return 0;
 }
 
 function sortBookingsNewest(items: Booking[]): Booking[] {
+  return [...items].sort((a, b) => timestampMillis(b.createdAt) - timestampMillis(a.createdAt));
+}
+
+function sortNotificationsNewest(items: AppNotification[]): AppNotification[] {
   return [...items].sort((a, b) => timestampMillis(b.createdAt) - timestampMillis(a.createdAt));
 }
 
@@ -311,6 +615,18 @@ export async function fetchFarmerBookings(farmerId: string): Promise<Booking[]> 
   }
 }
 
+export function subscribeToFarmerBookings(
+  farmerId: string,
+  onUpdate: (items: Booking[]) => void,
+): () => void {
+  const q = query(collection(db, 'bookings'), where('farmerId', '==', farmerId), limit(60));
+  return onSnapshot(
+    q,
+    (snap) => onUpdate(sortBookingsNewest(snap.docs.map((d) => d.data() as Booking))),
+    (error) => handleFirestoreError(error, OperationType.LIST, 'bookings'),
+  );
+}
+
 export async function fetchProviderBookings(providerId: string): Promise<Booking[]> {
   try {
     const q = query(collection(db, 'bookings'), where('providerId', '==', providerId), limit(60));
@@ -319,6 +635,18 @@ export async function fetchProviderBookings(providerId: string): Promise<Booking
   } catch (error) {
     handleFirestoreError(error, OperationType.LIST, 'bookings');
   }
+}
+
+export function subscribeToProviderBookings(
+  providerId: string,
+  onUpdate: (items: Booking[]) => void,
+): () => void {
+  const q = query(collection(db, 'bookings'), where('providerId', '==', providerId), limit(60));
+  return onSnapshot(
+    q,
+    (snap) => onUpdate(sortBookingsNewest(snap.docs.map((d) => d.data() as Booking))),
+    (error) => handleFirestoreError(error, OperationType.LIST, 'bookings'),
+  );
 }
 
 export async function fetchAllBookingsAdmin(): Promise<Booking[]> {
@@ -336,19 +664,26 @@ export async function createBookingWithNotification(params: {
   farmerId: string;
   farmerName: string;
   farmerPhone: string;
+  farmerLat?: number;
+  farmerLng?: number;
   scheduledDate: string;
   scheduledTime: string;
   serviceLocation: string;
   quantity: number;
+  selectedPriceUnit?: PriceUnit;
+  selectedUnitPrice?: number;
   notes: string;
   payNowTestMode: boolean;
 }): Promise<string> {
   const bookingId = makeId('bkg');
-  const notifId = makeId('ntf');
+  const providerNotifId = makeId('ntf');
+  const farmerNotifId = makeId('ntf');
   try {
     const batch = writeBatch(db);
-    const quantity = Math.max(1, Math.min(10000, Number(params.quantity) || 1));
-    const totalAmount = Math.round(params.service.price * quantity);
+    const quantity = Math.max(0.5, Math.min(10000, Number(params.quantity) || 1));
+    const unitPrice = Math.max(0, Number(params.selectedUnitPrice ?? params.service.price) || 0);
+    const priceUnit = params.selectedPriceUnit ?? params.service.priceUnit;
+    const totalAmount = Math.round(unitPrice * quantity);
     const paymentStatus: PaymentStatus = params.payNowTestMode ? 'paid_test' : 'pending';
     const paymentRef = params.payNowTestMode ? `TEST-PAY-${Date.now().toString().slice(-6)}` : 'PAY-ON-SERVICE';
     const deadline = new Date(Date.now() + 12 * 60 * 60 * 1000).toISOString();
@@ -358,17 +693,27 @@ export async function createBookingWithNotification(params: {
       serviceId: params.service.id,
       serviceTitle: clampStr(params.service.title, BLUEPRINT_LIMITS.SERVICE_TITLE_MAX),
       categoryName: clampStr(params.service.categoryName, BLUEPRINT_LIMITS.CATEGORY_NAME_MAX),
+      equipmentDetails: clampStr(
+        params.service.equipmentDetails ||
+          [params.service.brand, params.service.horsepower ? `${params.service.horsepower} HP` : '']
+            .filter(Boolean)
+            .join(' · '),
+        BLUEPRINT_LIMITS.EQUIPMENT_MAX,
+      ),
       farmerId: params.farmerId,
       farmerName: clampStr(params.farmerName, BLUEPRINT_LIMITS.DISPLAY_NAME_MAX),
       farmerPhone: clampStr(params.farmerPhone || 'Not provided', BLUEPRINT_LIMITS.PHONE_MAX),
+      ...(typeof params.farmerLat === 'number' && typeof params.farmerLng === 'number'
+        ? { farmerLat: params.farmerLat, farmerLng: params.farmerLng }
+        : {}),
       providerId: params.service.providerId,
       providerName: clampStr(params.service.providerName, BLUEPRINT_LIMITS.DISPLAY_NAME_MAX),
       scheduledDate: clampStr(params.scheduledDate, 20),
       scheduledTime: clampStr(params.scheduledTime, 30),
       serviceLocation: clampStr(params.serviceLocation, 200),
       quantity,
-      priceUnit: clampStr(params.service.priceUnit, 20),
-      unitPrice: params.service.price,
+      priceUnit: clampStr(priceUnit, 20),
+      unitPrice,
       totalAmount,
       paymentStatus,
       paymentRef,
@@ -380,20 +725,41 @@ export async function createBookingWithNotification(params: {
       updatedAt: serverTimestamp(),
     });
 
-    batch.set(doc(db, 'notifications', notifId), {
-      id: notifId,
+    batch.set(doc(db, 'notifications', providerNotifId), {
+      id: providerNotifId,
       recipientId: params.service.providerId,
       senderId: params.farmerId,
       bookingId,
       title: 'New Booking Request',
       message: clampStr(
-        `${params.farmerName} requested ${params.service.title} for ${params.scheduledDate} (${quantity} ${params.service.priceUnit}).`,
+        `${params.farmerName} requested ${params.service.title} for ${params.scheduledDate} (${quantity} ${priceUnit}).`,
         BLUEPRINT_LIMITS.NOTIFICATION_MSG_MAX,
       ),
       type: 'booking_request' as NotificationType,
       isRead: false,
       createdAt: serverTimestamp(),
     });
+
+    // Self-confirmation notification for Farmer (Module 10: Booking submitted)
+    if (params.farmerId !== params.service.providerId) {
+      batch.set(doc(db, 'notifications', farmerNotifId), {
+        id: farmerNotifId,
+        recipientId: params.farmerId,
+        senderId: params.farmerId,
+        bookingId,
+        title: clampStr(
+          `Booking Submitted — ${params.service.title}`,
+          BLUEPRINT_LIMITS.NOTIFICATION_TITLE_MAX,
+        ),
+        message: clampStr(
+          `Request sent to ${params.service.providerName} for ${params.scheduledDate} (${params.scheduledTime}).`,
+          BLUEPRINT_LIMITS.NOTIFICATION_MSG_MAX,
+        ),
+        type: 'booking_request' as NotificationType,
+        isRead: false,
+        createdAt: serverTimestamp(),
+      });
+    }
 
     await batch.commit();
     return bookingId;
@@ -407,69 +773,102 @@ export async function updateBookingStatusWithNotification(params: {
   actorUid: string;
   actorRole: 'farmer' | 'provider' | 'admin';
   nextStatus: BookingStatus;
+  rejectionReason?: string;
+  providerPhone?: string;
+  providerPhotoUrl?: string;
 }): Promise<void> {
-  const { booking, actorUid, actorRole, nextStatus } = params;
+  const { booking, actorUid, actorRole, nextStatus, rejectionReason, providerPhone, providerPhotoUrl } = params;
   const notifId = makeId('ntf');
+  const bookingRef = doc(db, 'bookings', booking.id);
+  const notifRef = doc(db, 'notifications', notifId);
+
+  const recipientId = actorUid === booking.farmerId ? booking.providerId : booking.farmerId;
+  const notifTypeMap: Record<BookingStatus, NotificationType> = {
+    pending: 'booking_request',
+    accepted: 'booking_accepted',
+    rejected: 'booking_rejected',
+    active: 'booking_active',
+    completed: 'booking_completed',
+    cancelled: 'booking_cancelled',
+  };
+
+  const statusText: Record<BookingStatus, string> = {
+    pending: 'Booking pending',
+    accepted: `Booking Accepted — ${booking.serviceTitle}`,
+    rejected: `Booking Declined — ${booking.serviceTitle}`,
+    active: `Service Started — ${booking.serviceTitle}`,
+    completed: `Service Completed — ${booking.serviceTitle}`,
+    cancelled: `Booking Cancelled — ${booking.serviceTitle}`,
+  };
+
   try {
-    const batch = writeBatch(db);
-    const bookingRef = doc(db, 'bookings', booking.id);
+    // Atomic transaction for accept/reject prevents double-acceptance or stale state overwrites (Module 8)
+    await runTransaction(db, async (tx) => {
+      const snap = await tx.get(bookingRef);
+      if (!snap.exists()) {
+        throw new Error('Booking no longer exists.');
+      }
+      const liveBooking = snap.data() as Booking;
 
-    let nextPaymentStatus: PaymentStatus = booking.paymentStatus;
-    if ((nextStatus === 'cancelled' || nextStatus === 'rejected') && booking.paymentStatus === 'paid_test') {
-      nextPaymentStatus = 'refunded';
-    }
+      if (actorRole === 'provider' && (nextStatus === 'accepted' || nextStatus === 'rejected')) {
+        if (liveBooking.status !== 'pending') {
+          throw new Error(`This booking was already ${liveBooking.status}.`);
+        }
+      }
 
-    if ((actorRole === 'provider' || actorRole === 'farmer') && (nextStatus === 'active' || nextStatus === 'completed')) {
-      batch.update(bookingRef, {
+      let nextPaymentStatus: PaymentStatus = liveBooking.paymentStatus;
+      if ((nextStatus === 'cancelled' || nextStatus === 'rejected') && liveBooking.paymentStatus === 'paid_test') {
+        nextPaymentStatus = 'refunded';
+      }
+
+      const updateFields: Record<string, unknown> = {
         status: nextStatus,
         updatedAt: serverTimestamp(),
+      };
+
+      if (nextStatus === 'accepted' && actorRole === 'provider') {
+        updateFields.paymentStatus = nextPaymentStatus;
+        if (providerPhone) {
+          updateFields.providerPhone = clampStr(providerPhone, BLUEPRINT_LIMITS.PHONE_MAX);
+        }
+        if (providerPhotoUrl) {
+          updateFields.providerPhotoUrl = clampStr(providerPhotoUrl, BLUEPRINT_LIMITS.PHOTO_URL_MAX);
+        }
+      } else if (nextStatus === 'rejected' && actorRole === 'provider') {
+        updateFields.paymentStatus = nextPaymentStatus;
+        if (rejectionReason !== undefined) {
+          updateFields.rejectionReason = clampStr(rejectionReason, BLUEPRINT_LIMITS.REJECTION_REASON_MAX);
+        }
+      } else if (nextStatus === 'cancelled' || actorRole === 'admin') {
+        updateFields.paymentStatus = nextPaymentStatus;
+      }
+
+      tx.update(bookingRef, updateFields);
+
+      const cleanReason = clampStr(rejectionReason ?? '', BLUEPRINT_LIMITS.REJECTION_REASON_MAX);
+      const msgText =
+        nextStatus === 'rejected' && cleanReason
+          ? `${statusText[nextStatus]}. Reason: ${cleanReason}`
+          : nextPaymentStatus === 'refunded'
+            ? `${statusText[nextStatus]}. Payment refund initiated (${liveBooking.paymentRef}).`
+            : `${statusText[nextStatus]} scheduled for ${liveBooking.scheduledDate}.`;
+
+      tx.set(notifRef, {
+        id: notifId,
+        recipientId,
+        senderId: actorUid,
+        bookingId: liveBooking.id,
+        title: clampStr(statusText[nextStatus], BLUEPRINT_LIMITS.NOTIFICATION_TITLE_MAX),
+        message: clampStr(msgText, BLUEPRINT_LIMITS.NOTIFICATION_MSG_MAX),
+        type: notifTypeMap[nextStatus],
+        isRead: false,
+        createdAt: serverTimestamp(),
       });
-    } else {
-      batch.update(bookingRef, {
-        status: nextStatus,
-        paymentStatus: nextPaymentStatus,
-        updatedAt: serverTimestamp(),
-      });
-    }
-
-    const recipientId = actorUid === booking.farmerId ? booking.providerId : booking.farmerId;
-    const notifTypeMap: Record<BookingStatus, NotificationType> = {
-      pending: 'booking_request',
-      accepted: 'booking_accepted',
-      rejected: 'booking_rejected',
-      active: 'booking_active',
-      completed: 'booking_completed',
-      cancelled: 'booking_cancelled',
-    };
-
-    const statusText: Record<BookingStatus, string> = {
-      pending: 'Booking pending',
-      accepted: `Booking Accepted — ${booking.serviceTitle}`,
-      rejected: `Booking Declined — ${booking.serviceTitle}`,
-      active: `Service Started — ${booking.serviceTitle}`,
-      completed: `Service Completed — ${booking.serviceTitle}`,
-      cancelled: `Booking Cancelled — ${booking.serviceTitle}`,
-    };
-
-    const msgText =
-      nextPaymentStatus === 'refunded'
-        ? `${statusText[nextStatus]}. Test payment refund initiated (${booking.paymentRef}).`
-        : `${statusText[nextStatus]} scheduled for ${booking.scheduledDate}.`;
-
-    batch.set(doc(db, 'notifications', notifId), {
-      id: notifId,
-      recipientId,
-      senderId: actorUid,
-      bookingId: booking.id,
-      title: clampStr(statusText[nextStatus], BLUEPRINT_LIMITS.NOTIFICATION_TITLE_MAX),
-      message: clampStr(msgText, BLUEPRINT_LIMITS.NOTIFICATION_MSG_MAX),
-      type: notifTypeMap[nextStatus],
-      isRead: false,
-      createdAt: serverTimestamp(),
     });
-
-    await batch.commit();
   } catch (error) {
+    if (error instanceof Error && error.message.includes('already')) {
+      throw error;
+    }
     handleFirestoreError(error, OperationType.UPDATE, `bookings/${booking.id}`);
   }
 }
@@ -520,10 +919,22 @@ export async function fetchNotifications(uid: string): Promise<AppNotification[]
   try {
     const q = query(collection(db, 'notifications'), where('recipientId', '==', uid), limit(40));
     const snap = await getDocs(q);
-    return snap.docs.map((d) => d.data() as AppNotification);
+    return sortNotificationsNewest(snap.docs.map((d) => d.data() as AppNotification));
   } catch (error) {
     handleFirestoreError(error, OperationType.LIST, 'notifications');
   }
+}
+
+export function subscribeToNotifications(
+  uid: string,
+  onUpdate: (items: AppNotification[]) => void,
+): () => void {
+  const q = query(collection(db, 'notifications'), where('recipientId', '==', uid), limit(50));
+  return onSnapshot(
+    q,
+    (snap) => onUpdate(sortNotificationsNewest(snap.docs.map((d) => d.data() as AppNotification))),
+    (error) => handleFirestoreError(error, OperationType.LIST, 'notifications'),
+  );
 }
 
 export async function markNotificationRead(notificationId: string): Promise<void> {
@@ -690,55 +1101,6 @@ export async function adminResolveReport(reportId: string, status: ReportStatus,
   }
 }
 
-// Ensures a preview fallback listing becomes a live Firestore service owned by the user for seamless booking & testing
-export async function ensureLiveServiceForBooking(
-  fallbackSvc: ServiceListing,
-  uid: string,
-  providerVerified: boolean,
-  existingServices: ServiceListing[] = [],
-): Promise<ServiceListing> {
-  const liveId = sanitizeId(`${fallbackSvc.id}_${uid.slice(0, 8)}`);
-  const existing = existingServices.find((s) => s.id === liveId);
-  if (existing) {
-    return existing;
-  }
-
-  const cleanPayload: ServiceListing = {
-    id: liveId,
-    providerId: uid,
-    providerName: clampStr(fallbackSvc.providerName, BLUEPRINT_LIMITS.DISPLAY_NAME_MAX),
-    providerVerified,
-    categoryId: sanitizeId(fallbackSvc.categoryId),
-    categoryName: clampStr(fallbackSvc.categoryName, BLUEPRINT_LIMITS.CATEGORY_NAME_MAX),
-    subcategory: clampStr(fallbackSvc.subcategory, BLUEPRINT_LIMITS.CATEGORY_NAME_MAX),
-    title: clampStr(fallbackSvc.title, BLUEPRINT_LIMITS.SERVICE_TITLE_MAX),
-    description: clampStr(fallbackSvc.description, BLUEPRINT_LIMITS.SERVICE_DESC_MAX),
-    price: Math.max(0, Number(fallbackSvc.price) || 0),
-    priceUnit: fallbackSvc.priceUnit,
-    location: clampStr(fallbackSvc.location, BLUEPRINT_LIMITS.LOCATION_MAX),
-    district: clampStr(fallbackSvc.district, BLUEPRINT_LIMITS.DISTRICT_MAX),
-    lat: Number(fallbackSvc.lat) || 12.5218,
-    lng: Number(fallbackSvc.lng) || 76.8951,
-    equipmentDetails: clampStr(fallbackSvc.equipmentDetails, BLUEPRINT_LIMITS.EQUIPMENT_MAX),
-    licenceInfo: clampStr(fallbackSvc.licenceInfo, BLUEPRINT_LIMITS.LICENCE_MAX),
-    imageKey: clampStr(fallbackSvc.imageKey, 200),
-    isAvailable: Boolean(fallbackSvc.isAvailable),
-    isActive: true,
-  };
-
-  try {
-    await setDoc(doc(db, 'services', liveId), {
-      ...cleanPayload,
-      createdAt: serverTimestamp(),
-      updatedAt: serverTimestamp(),
-    });
-    return cleanPayload;
-  } catch (error) {
-    handleFirestoreError(error, OperationType.WRITE, `services/${liveId}`);
-  }
-}
-
-// Explicit Admin-triggered starter catalog seed (splits writes into compact batches and safely updates existing docs)
 export async function adminSeedCatalog(adminUid?: string): Promise<void> {
   try {
     const [existingCatSnap, existingSvcSnap] = await Promise.all([
@@ -795,40 +1157,338 @@ export async function adminSeedCatalog(adminUid?: string): Promise<void> {
     });
     await catBatch2.commit();
 
-    const svcBatch = writeBatch(db);
-    SAMPLE_MARKETPLACE_SERVICES.forEach((svc) => {
-      const ref = doc(db, 'services', svc.id);
-      const existing = existingSvcs.get(svc.id);
-      if (!existing) {
-        svcBatch.set(ref, {
-          ...svc,
-          providerId: adminUid || svc.providerId,
+    for (let i = 0; i < SAMPLE_MARKETPLACE_SERVICES.length; i += 10) {
+      const chunk = SAMPLE_MARKETPLACE_SERVICES.slice(i, i + 10);
+      const svcBatch = writeBatch(db);
+      chunk.forEach((svc) => {
+        const ref = doc(db, 'services', svc.id);
+        const existing = existingSvcs.get(svc.id);
+        if (!existing) {
+          svcBatch.set(ref, {
+            ...svc,
+            providerId: svc.providerId || adminUid || 'demo_provider_mandya',
+            isDisabled: Boolean(svc.isDisabled),
+            createdAt: serverTimestamp(),
+            updatedAt: serverTimestamp(),
+          });
+        } else if (adminUid && existing.providerId === adminUid) {
+          svcBatch.update(ref, {
+            title: svc.title,
+            description: svc.description,
+            price: svc.price,
+            priceUnit: svc.priceUnit,
+            imageKey: svc.imageKey,
+            isActive: true,
+            isAvailable: svc.isAvailable,
+            isDisabled: false,
+            updatedAt: serverTimestamp(),
+          });
+        } else {
+          svcBatch.update(ref, {
+            providerVerified: svc.providerVerified,
+            isActive: true,
+            isAvailable: svc.isAvailable,
+            isDisabled: false,
+            updatedAt: serverTimestamp(),
+          });
+        }
+      });
+      await svcBatch.commit();
+    }
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, 'categories & services');
+  }
+}
+
+export async function ensureServiceDocInFirestore(svc: ServiceListing): Promise<void> {
+  try {
+    const ref = doc(db, 'services', svc.id);
+    const snap = await getDoc(ref);
+    if (!snap.exists()) {
+      await setDoc(ref, {
+        ...svc,
+        isDisabled: Boolean(svc.isDisabled),
+        isActive: true,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+    }
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, `services/${svc.id}`);
+  }
+}
+
+export async function seedDemoWorkspaceForFirebaseUser(params: {
+  uid: string;
+  role: UserRole;
+  isAdmin: boolean;
+  isVerifiedProvider: boolean;
+  farmerName: string;
+  farmerPhone: string;
+  providerName: string;
+  businessName: string;
+  providerPhone: string;
+  existingAddresses: SavedAddress[];
+  existingServices: ServiceListing[];
+  existingBookings: Booking[];
+}): Promise<void> {
+  const {
+    uid,
+    role,
+    isAdmin,
+    isVerifiedProvider,
+    farmerName,
+    farmerPhone,
+    providerName,
+    businessName,
+    providerPhone,
+    existingAddresses,
+    existingServices,
+    existingBookings,
+  } = params;
+
+  const existingAddrIds = new Set(existingAddresses.map((a) => a.id));
+  const hasDefaultForRole = existingAddresses.some((a) => a.roleType === role && a.isDefault);
+
+  if (role === 'provider') {
+    const dataset = buildDemoProviderDataset({
+      uid,
+      providerName: providerName || 'Mahesh Kumar',
+      businessName: businessName || 'Kaveri Agro Machinery',
+      providerPhone: providerPhone || '+91 98450 22222',
+    });
+
+    const addrsToCreate = dataset.addresses.filter((a) => !existingAddrIds.has(a.id));
+    if (addrsToCreate.length > 0) {
+      const addrBatch = writeBatch(db);
+      addrsToCreate.forEach((a, idx) => {
+        addrBatch.set(doc(db, 'users', uid, 'addresses', a.id), {
+          ...a,
+          isDefault: !hasDefaultForRole && idx === 0,
           createdAt: serverTimestamp(),
           updatedAt: serverTimestamp(),
         });
-      } else if (adminUid && existing.providerId === adminUid) {
-        svcBatch.update(ref, {
-          title: svc.title,
-          description: svc.description,
-          price: svc.price,
-          priceUnit: svc.priceUnit,
-          imageKey: svc.imageKey,
-          isActive: true,
-          isAvailable: svc.isAvailable,
+      });
+      await addrBatch.commit();
+    }
+
+    const existingSvcIds = new Set(existingServices.map((s) => s.id));
+    const svcsToCreate = dataset.services.filter((s) => !existingSvcIds.has(s.id));
+    for (let i = 0; i < svcsToCreate.length; i += 10) {
+      const chunk = svcsToCreate.slice(i, i + 10);
+      const svcBatch = writeBatch(db);
+      chunk.forEach((s) => {
+        svcBatch.set(doc(db, 'services', s.id), {
+          ...s,
+          providerId: uid,
+          providerVerified: isAdmin || isVerifiedProvider,
+          createdAt: serverTimestamp(),
           updatedAt: serverTimestamp(),
         });
-      } else {
-        svcBatch.update(ref, {
-          providerVerified: svc.providerVerified,
-          isActive: true,
-          isAvailable: svc.isAvailable,
+      });
+      await svcBatch.commit();
+    }
+
+    const existingBkgIds = new Set(existingBookings.map((b) => b.id));
+    const targetBookings = dataset.bookings
+      .filter((b) => !existingBkgIds.has(b.id))
+      .slice(0, 5);
+
+    if (targetBookings.length > 0) {
+      const createBatch = writeBatch(db);
+      targetBookings.forEach((b) => {
+        createBatch.set(doc(db, 'bookings', b.id), {
+          id: b.id,
+          serviceId: b.serviceId,
+          serviceTitle: clampStr(b.serviceTitle, BLUEPRINT_LIMITS.SERVICE_TITLE_MAX),
+          categoryName: clampStr(b.categoryName, BLUEPRINT_LIMITS.CATEGORY_NAME_MAX),
+          equipmentDetails: clampStr(b.equipmentDetails ?? '', BLUEPRINT_LIMITS.EQUIPMENT_MAX),
+          farmerId: uid,
+          farmerName: clampStr(b.farmerName, BLUEPRINT_LIMITS.DISPLAY_NAME_MAX),
+          farmerPhone: clampStr(b.farmerPhone, BLUEPRINT_LIMITS.PHONE_MAX),
+          ...(typeof b.farmerLat === 'number' && typeof b.farmerLng === 'number'
+            ? { farmerLat: b.farmerLat, farmerLng: b.farmerLng }
+            : {}),
+          providerId: uid,
+          providerName: clampStr(b.providerName, BLUEPRINT_LIMITS.DISPLAY_NAME_MAX),
+          scheduledDate: b.scheduledDate,
+          scheduledTime: b.scheduledTime,
+          serviceLocation: clampStr(b.serviceLocation, 200),
+          quantity: b.quantity,
+          priceUnit: b.priceUnit,
+          unitPrice: b.unitPrice,
+          totalAmount: b.totalAmount,
+          paymentStatus: b.paymentStatus === 'refunded' ? 'paid_test' : b.paymentStatus,
+          paymentRef: b.paymentRef,
+          status: 'pending',
+          notes: clampStr(b.notes, BLUEPRINT_LIMITS.NOTES_MAX),
+          hasReview: false,
+          responseDeadlineAt: b.responseDeadlineAt,
+          createdAt: serverTimestamp(),
           updatedAt: serverTimestamp(),
         });
+      });
+      await createBatch.commit();
+
+      const safeProviderPhone = clampStr(providerPhone || '+91 98450 22222', BLUEPRINT_LIMITS.PHONE_MAX);
+      for (const b of targetBookings) {
+        const ref = doc(db, 'bookings', b.id);
+        if (b.status === 'accepted') {
+          await updateDoc(ref, {
+            status: 'accepted',
+            providerPhone: safeProviderPhone,
+            updatedAt: serverTimestamp(),
+          });
+        } else if (b.status === 'active') {
+          await updateDoc(ref, {
+            status: 'accepted',
+            providerPhone: safeProviderPhone,
+            updatedAt: serverTimestamp(),
+          });
+          await updateDoc(ref, {
+            status: 'active',
+            updatedAt: serverTimestamp(),
+          });
+        } else if (b.status === 'completed') {
+          await updateDoc(ref, {
+            status: 'accepted',
+            providerPhone: safeProviderPhone,
+            updatedAt: serverTimestamp(),
+          });
+          await updateDoc(ref, {
+            status: 'completed',
+            updatedAt: serverTimestamp(),
+          });
+        } else if (b.status === 'rejected') {
+          await updateDoc(ref, {
+            status: 'rejected',
+            paymentStatus: 'refunded',
+            rejectionReason: clampStr(
+              b.rejectionReason || 'Outside service coverage radius for this slot.',
+              BLUEPRINT_LIMITS.REJECTION_REASON_MAX,
+            ),
+            updatedAt: serverTimestamp(),
+          });
+        }
       }
+
+      const notifBatch = writeBatch(db);
+      dataset.notifications.slice(0, 2).forEach((n) => {
+        const nid = makeId('ntf');
+        notifBatch.set(doc(db, 'notifications', nid), {
+          id: nid,
+          recipientId: uid,
+          senderId: uid,
+          bookingId: n.bookingId,
+          title: clampStr(n.title, BLUEPRINT_LIMITS.NOTIFICATION_TITLE_MAX),
+          message: clampStr(n.message, BLUEPRINT_LIMITS.NOTIFICATION_MSG_MAX),
+          type: n.type,
+          isRead: false,
+          createdAt: serverTimestamp(),
+        });
+      });
+      await notifBatch.commit();
+    }
+    return;
+  }
+
+  // Farmer demo seeding
+  const farmerDataset = buildDemoFarmerDataset({
+    uid,
+    farmerName: farmerName || 'Ramesh Gowda',
+    farmerPhone: farmerPhone || '+91 98450 11111',
+  });
+
+  const farmerAddrsToCreate = farmerDataset.addresses.filter((a) => !existingAddrIds.has(a.id));
+  if (farmerAddrsToCreate.length > 0) {
+    const addrBatch = writeBatch(db);
+    farmerAddrsToCreate.forEach((a, idx) => {
+      addrBatch.set(doc(db, 'users', uid, 'addresses', a.id), {
+        ...a,
+        isDefault: !hasDefaultForRole && idx === 0,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
     });
-    await svcBatch.commit();
-  } catch (error) {
-    handleFirestoreError(error, OperationType.WRITE, 'categories & services');
+    await addrBatch.commit();
+  }
+
+  if (isAdmin) {
+    await adminSeedCatalog(uid);
+  }
+
+  const liveServices = await fetchActiveServices();
+  const liveSvcIds = new Set(liveServices.map((s) => s.id));
+  const existingFarmerBkgIds = new Set(existingBookings.map((b) => b.id));
+  const bookableDemos = farmerDataset.bookings
+    .filter((b) => liveSvcIds.has(b.serviceId) && !existingFarmerBkgIds.has(b.id))
+    .slice(0, 4);
+
+  if (bookableDemos.length > 0) {
+    const createBatch = writeBatch(db);
+    bookableDemos.forEach((b) => {
+      const matchedSvc = liveServices.find((s) => s.id === b.serviceId);
+      createBatch.set(doc(db, 'bookings', b.id), {
+        id: b.id,
+        serviceId: b.serviceId,
+        serviceTitle: clampStr(b.serviceTitle, BLUEPRINT_LIMITS.SERVICE_TITLE_MAX),
+        categoryName: clampStr(b.categoryName, BLUEPRINT_LIMITS.CATEGORY_NAME_MAX),
+        equipmentDetails: clampStr(b.equipmentDetails ?? '', BLUEPRINT_LIMITS.EQUIPMENT_MAX),
+        farmerId: uid,
+        farmerName: clampStr(farmerName || 'Ramesh Gowda', BLUEPRINT_LIMITS.DISPLAY_NAME_MAX),
+        farmerPhone: clampStr(farmerPhone || '+91 98450 11111', BLUEPRINT_LIMITS.PHONE_MAX),
+        ...(typeof b.farmerLat === 'number' && typeof b.farmerLng === 'number'
+          ? { farmerLat: b.farmerLat, farmerLng: b.farmerLng }
+          : {}),
+        providerId: matchedSvc?.providerId ?? b.providerId,
+        providerName: clampStr(b.providerName, BLUEPRINT_LIMITS.DISPLAY_NAME_MAX),
+        scheduledDate: b.scheduledDate,
+        scheduledTime: b.scheduledTime,
+        serviceLocation: clampStr(b.serviceLocation, 200),
+        quantity: b.quantity,
+        priceUnit: b.priceUnit,
+        unitPrice: b.unitPrice,
+        totalAmount: b.totalAmount,
+        paymentStatus: b.paymentStatus,
+        paymentRef: b.paymentRef,
+        status: 'pending',
+        notes: clampStr(b.notes, BLUEPRINT_LIMITS.NOTES_MAX),
+        hasReview: false,
+        responseDeadlineAt: b.responseDeadlineAt,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+    });
+    await createBatch.commit();
+
+    if (isAdmin) {
+      for (const b of bookableDemos) {
+        if (b.status === 'accepted' || b.status === 'active' || b.status === 'completed') {
+          await updateDoc(doc(db, 'bookings', b.id), {
+            status: b.status,
+            providerPhone: clampStr(b.providerPhone || '+91 98450 22222', BLUEPRINT_LIMITS.PHONE_MAX),
+            updatedAt: serverTimestamp(),
+          });
+        }
+      }
+    }
+
+    const notifBatch = writeBatch(db);
+    farmerDataset.notifications.slice(0, 2).forEach((n) => {
+      const nid = makeId('ntf');
+      notifBatch.set(doc(db, 'notifications', nid), {
+        id: nid,
+        recipientId: uid,
+        senderId: uid,
+        bookingId: n.bookingId,
+        title: clampStr(n.title, BLUEPRINT_LIMITS.NOTIFICATION_TITLE_MAX),
+        message: clampStr(n.message, BLUEPRINT_LIMITS.NOTIFICATION_MSG_MAX),
+        type: n.type,
+        isRead: false,
+        createdAt: serverTimestamp(),
+      });
+    });
+    await notifBatch.commit();
   }
 }
 
@@ -894,6 +1554,16 @@ export function subscribeToBookingTracking(
   );
 }
 
+function clampLat(val: number, fallback = 12.5218): number {
+  const n = Number(val);
+  return Number.isFinite(n) ? Math.max(-90, Math.min(90, n)) : fallback;
+}
+
+function clampLng(val: number, fallback = 76.8951): number {
+  const n = Number(val);
+  return Number.isFinite(n) ? Math.max(-180, Math.min(180, n)) : fallback;
+}
+
 export async function upsertProviderTracking(params: {
   booking: Booking;
   providerLat: number;
@@ -905,17 +1575,21 @@ export async function upsertProviderTracking(params: {
 }): Promise<void> {
   const { booking, providerLat, providerLng, farmerLat, farmerLng, sharingActive, statusNote } = params;
   const safeNote = clampStr(statusNote, 120);
+  const safeProvLat = clampLat(providerLat);
+  const safeProvLng = clampLng(providerLng);
+  const safeFarmLat = clampLat(farmerLat);
+  const safeFarmLng = clampLng(farmerLng);
 
-  if (!auth.currentUser) {
+  if (!auth.currentUser || booking.providerId.startsWith('demo_provider_')) {
     const existing = readLocalTracking(booking.id);
     writeLocalTracking({
       bookingId: booking.id,
       farmerId: booking.farmerId,
       providerId: booking.providerId,
-      providerLat: Number(providerLat),
-      providerLng: Number(providerLng),
-      farmerLat: existing?.farmerLat ?? Number(farmerLat),
-      farmerLng: existing?.farmerLng ?? Number(farmerLng),
+      providerLat: safeProvLat,
+      providerLng: safeProvLng,
+      farmerLat: existing?.farmerLat ?? safeFarmLat,
+      farmerLng: existing?.farmerLng ?? safeFarmLng,
       sharingActive,
       statusNote: safeNote,
       updatedAt: new Date().toISOString(),
@@ -931,18 +1605,18 @@ export async function upsertProviderTracking(params: {
         bookingId: booking.id,
         farmerId: booking.farmerId,
         providerId: booking.providerId,
-        providerLat: Number(providerLat),
-        providerLng: Number(providerLng),
-        farmerLat: Number(farmerLat),
-        farmerLng: Number(farmerLng),
+        providerLat: safeProvLat,
+        providerLng: safeProvLng,
+        farmerLat: safeFarmLat,
+        farmerLng: safeFarmLng,
         sharingActive,
         statusNote: safeNote,
         updatedAt: serverTimestamp(),
       });
     } else {
       await updateDoc(ref, {
-        providerLat: Number(providerLat),
-        providerLng: Number(providerLng),
+        providerLat: safeProvLat,
+        providerLng: safeProvLng,
         sharingActive,
         statusNote: safeNote,
         updatedAt: serverTimestamp(),
@@ -961,17 +1635,21 @@ export async function updateFarmerTrackingLocation(params: {
   fallbackProviderLng: number;
 }): Promise<void> {
   const { booking, farmerLat, farmerLng, fallbackProviderLat, fallbackProviderLng } = params;
+  const safeFarmLat = clampLat(farmerLat);
+  const safeFarmLng = clampLng(farmerLng);
+  const safeProvLat = clampLat(fallbackProviderLat);
+  const safeProvLng = clampLng(fallbackProviderLng);
 
-  if (!auth.currentUser) {
+  if (!auth.currentUser || booking.providerId.startsWith('demo_provider_')) {
     const existing = readLocalTracking(booking.id);
     writeLocalTracking({
       bookingId: booking.id,
       farmerId: booking.farmerId,
       providerId: booking.providerId,
-      providerLat: existing?.providerLat ?? Number(fallbackProviderLat),
-      providerLng: existing?.providerLng ?? Number(fallbackProviderLng),
-      farmerLat: Number(farmerLat),
-      farmerLng: Number(farmerLng),
+      providerLat: existing?.providerLat ?? safeProvLat,
+      providerLng: existing?.providerLng ?? safeProvLng,
+      farmerLat: safeFarmLat,
+      farmerLng: safeFarmLng,
       sharingActive: existing?.sharingActive ?? false,
       statusNote: existing?.statusNote ?? 'Waiting for provider to share live location',
       updatedAt: new Date().toISOString(),
@@ -987,18 +1665,18 @@ export async function updateFarmerTrackingLocation(params: {
         bookingId: booking.id,
         farmerId: booking.farmerId,
         providerId: booking.providerId,
-        providerLat: Number(fallbackProviderLat),
-        providerLng: Number(fallbackProviderLng),
-        farmerLat: Number(farmerLat),
-        farmerLng: Number(farmerLng),
+        providerLat: safeProvLat,
+        providerLng: safeProvLng,
+        farmerLat: safeFarmLat,
+        farmerLng: safeFarmLng,
         sharingActive: false,
         statusNote: 'Waiting for provider to share live location',
         updatedAt: serverTimestamp(),
       });
     } else {
       await updateDoc(ref, {
-        farmerLat: Number(farmerLat),
-        farmerLng: Number(farmerLng),
+        farmerLat: safeFarmLat,
+        farmerLng: safeFarmLng,
         updatedAt: serverTimestamp(),
       });
     }
@@ -1018,7 +1696,6 @@ export async function clearAllUserBookings(params: {
     new Set(params.notifications.map((n) => n.id)),
   );
 
-  // Clear local tracking entries for these bookings
   try {
     uniqueBookings.forEach((b) => {
       window.localStorage.removeItem(`agriconnect_local_tracking_${b.id}`);
@@ -1029,7 +1706,6 @@ export async function clearAllUserBookings(params: {
 
   if (!auth.currentUser) return;
 
-  // Delete existing tracking and review docs safely before deleting parent bookings
   await Promise.allSettled(
     uniqueBookings.map(async (b) => {
       const trackRef = doc(db, 'tracking', b.id);
@@ -1047,7 +1723,6 @@ export async function clearAllUserBookings(params: {
     }),
   );
 
-  // Delete bookings and notifications in chunked batches
   const deleteRefs = [
     ...uniqueBookings.map((b) => doc(db, 'bookings', b.id)),
     ...uniqueNotificationIds.map((id) => doc(db, 'notifications', id)),
@@ -1060,5 +1735,3 @@ export async function clearAllUserBookings(params: {
     await batch.commit();
   }
 }
-
-

@@ -1,15 +1,20 @@
 import { useState } from 'react';
 import type { User } from 'firebase/auth';
-import { Bell, Check, LogOut, Pencil, RotateCcw, X } from 'lucide-react';
+import { Bell, Check, LogOut, MapPin, Pencil, RotateCcw, Tractor, X } from 'lucide-react';
 import { LOCATION_HUBS } from '../data/catalog';
+import { EXTRA_TRANSLATIONS } from '../data/extraTranslations';
 import { LANGUAGE_LABELS, TranslationBundle } from '../data/i18n';
 import {
   AppNotification,
   PreferredLanguage,
+  SavedAddress,
   UserPrivateInfo,
   UserProfile,
   UserRole,
   VerificationStatus,
+  formatSavedAddress,
+  getFarmerNameForProfile,
+  getProviderNameForProfile,
 } from '../types/marketplace';
 
 interface ProfileModalProps {
@@ -17,11 +22,14 @@ interface ProfileModalProps {
   user: User | null;
   profile: UserProfile | null;
   privateInfo: UserPrivateInfo | null;
+  savedAddresses?: SavedAddress[];
   isAdmin: boolean;
   currentLanguage: PreferredLanguage;
   t: TranslationBundle;
   bookingCount?: number;
   onClearBookings?: () => Promise<void>;
+  onLoadDemoData?: () => Promise<void>;
+  onOpenAddressBook?: () => void;
   onChangeLanguage?: (lang: PreferredLanguage) => void;
   onClose: () => void;
   onSignIn: () => Promise<void>;
@@ -29,6 +37,9 @@ interface ProfileModalProps {
   onSaveProfile: (data: {
     displayName: string;
     role: UserRole;
+    allowedRoles?: UserRole[];
+    farmerDisplayName: string;
+    providerDisplayName: string;
     location: string;
     district: string;
     preferredLanguage: PreferredLanguage;
@@ -37,6 +48,7 @@ interface ProfileModalProps {
     serviceRadiusKm: number;
     licenceNumber: string;
     phone: string;
+    providerPhone: string;
     address: string;
   }) => Promise<void>;
 }
@@ -46,21 +58,32 @@ export function ProfileModal({
   user,
   profile,
   privateInfo,
+  savedAddresses = [],
   isAdmin,
   currentLanguage,
   t,
   bookingCount = 0,
   onClearBookings,
+  onLoadDemoData,
+  onOpenAddressBook,
   onChangeLanguage,
   onClose,
   onSignIn,
   onSignOut,
   onSaveProfile,
 }: ProfileModalProps) {
-  const [displayName, setDisplayName] = useState(
-    profile?.displayName || user?.displayName || '',
+  const xt = EXTRA_TRANSLATIONS[currentLanguage];
+  const activeRole: UserRole = profile?.role ?? 'farmer';
+  const isFarmerRole = activeRole === 'farmer';
+  const isProviderRole = activeRole === 'provider';
+
+  const [farmerDisplayName, setFarmerDisplayName] = useState(
+    getFarmerNameForProfile(profile, user?.displayName || ''),
   );
-  const [role, setRole] = useState<UserRole>(profile?.role ?? 'farmer');
+  const [providerDisplayName, setProviderDisplayName] = useState(
+    getProviderNameForProfile(profile, ''),
+  );
+  const [role] = useState<UserRole>(activeRole);
   const [hubName, setHubName] = useState(
     LOCATION_HUBS.find((h) => h.district === profile?.district)?.name ?? LOCATION_HUBS[0].name,
   );
@@ -68,12 +91,17 @@ export function ProfileModal({
     profile?.preferredLanguage ?? currentLanguage,
   );
   const [phone, setPhone] = useState(privateInfo?.phone ?? '');
+  const [providerPhone, setProviderPhone] = useState(
+    privateInfo?.providerPhone || privateInfo?.phone || '',
+  );
   const [address, setAddress] = useState(privateInfo?.address ?? '');
   const [businessName, setBusinessName] = useState(profile?.businessName ?? '');
   const [isEditing, setIsEditing] = useState(!profile);
   const [saving, setSaving] = useState(false);
   const [clearingBookings, setClearingBookings] = useState(false);
   const [clearedNotice, setClearedNotice] = useState(false);
+  const [loadingDemo, setLoadingDemo] = useState(false);
+  const [demoLoadedNotice, setDemoLoadedNotice] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   const isAuthenticated = Boolean(user || profile);
@@ -86,18 +114,27 @@ export function ProfileModal({
     setError(null);
     try {
       const hub = LOCATION_HUBS.find((h) => h.name === hubName) ?? LOCATION_HUBS[0];
+      const nextFarmerName = farmerDisplayName.trim() || user?.displayName || 'Farmer';
+      const nextProviderName = providerDisplayName.trim() || businessName.trim();
 
       await onSaveProfile({
-        displayName: displayName || user?.displayName || 'AgriConnect User',
+        displayName:
+          role === 'provider'
+            ? nextProviderName || nextFarmerName
+            : nextFarmerName,
         role,
+        allowedRoles: [role],
+        farmerDisplayName: isFarmerRole ? nextFarmerName : profile?.farmerDisplayName ?? '',
+        providerDisplayName: isProviderRole ? nextProviderName : profile?.providerDisplayName ?? '',
         location: hub.name,
         district: hub.district,
         preferredLanguage,
-        businessName,
+        businessName: isProviderRole ? businessName.trim() : '',
         verificationStatus: profile?.verificationStatus ?? 'none',
         serviceRadiusKm: profile?.serviceRadiusKm ?? 25,
         licenceNumber: profile?.licenceNumber ?? '',
         phone,
+        providerPhone: isProviderRole ? providerPhone.trim() || phone : '',
         address,
       });
       setIsEditing(false);
@@ -114,6 +151,7 @@ export function ProfileModal({
     setClearingBookings(true);
     setError(null);
     setClearedNotice(false);
+    setDemoLoadedNotice(false);
     try {
       await onClearBookings();
       setClearedNotice(true);
@@ -124,18 +162,33 @@ export function ProfileModal({
     }
   };
 
+  const handleTriggerDemoData = async () => {
+    if (!onLoadDemoData || loadingDemo) return;
+    setLoadingDemo(true);
+    setError(null);
+    setClearedNotice(false);
+    setDemoLoadedNotice(false);
+    try {
+      await onLoadDemoData();
+      setDemoLoadedNotice(true);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Unable to load demo data');
+    } finally {
+      setLoadingDemo(false);
+    }
+  };
+
   const resolvedEmail = user?.email || privateInfo?.email || '';
   const resolvedPhone = privateInfo?.phone || phone || t.profileModal.notProvided;
-  const resolvedArea = profile
-    ? `${profile.location} (${profile.district})`
-    : `${hubName}`;
+  const resolvedProviderPhone =
+    privateInfo?.providerPhone || privateInfo?.phone || providerPhone || t.profileModal.notProvided;
+  const resolvedArea = profile ? `${profile.location} (${profile.district})` : `${hubName}`;
   const resolvedAddress = privateInfo?.address || address || t.profileModal.notProvided;
   const resolvedRoleLabel =
-    (profile?.role ?? role) === 'provider'
-      ? t.profileModal.providerRole
-      : t.profileModal.farmerRole;
+    activeRole === 'provider' ? t.profileModal.providerRole : t.profileModal.farmerRole;
   const resolvedLangLabel =
     LANGUAGE_LABELS[profile?.preferredLanguage ?? currentLanguage] ?? currentLanguage;
+  const roleSavedAddresses = savedAddresses.filter((a) => a.roleType === activeRole);
 
   return (
     <div
@@ -150,8 +203,10 @@ export function ProfileModal({
               {isAuthenticated ? t.profileModal.accountTitle : t.profileModal.signInTitle}
             </h2>
             {isAuthenticated && (
-              <p className="text-xs text-[#4A5951] mt-0.5">
-                {user?.email || privateInfo?.phone || ''} {isAdmin ? `· ${t.profileModal.adminBadge}` : ''}
+              <p className="text-xs text-[#4A5951] mt-0.5 font-mono-num">
+                ID: {profile?.uid?.slice(0, 12) ?? user?.uid.slice(0, 12)} ·{' '}
+                {user?.email || privateInfo?.phone || ''}{' '}
+                {isAdmin ? `· ${t.profileModal.adminBadge}` : ''}
               </p>
             )}
           </div>
@@ -166,9 +221,7 @@ export function ProfileModal({
 
         {!isAuthenticated ? (
           <div className="py-6 space-y-4">
-            <p className="text-sm text-[#4A5951] leading-relaxed">
-              {t.profileModal.signInDesc}
-            </p>
+            <p className="text-sm text-[#4A5951] leading-relaxed">{t.profileModal.signInDesc}</p>
             <button
               type="button"
               onClick={onSignIn}
@@ -191,6 +244,12 @@ export function ProfileModal({
               </div>
             )}
 
+            {demoLoadedNotice && (
+              <div className="p-3 bg-emerald-50 border border-emerald-700/20 rounded-lg text-xs font-medium text-emerald-900">
+                {xt.demoLoadedBanner}
+              </div>
+            )}
+
             <div className="flex items-center justify-between">
               <h3 className="text-sm font-bold text-[#111C16]">{t.profileModal.myDetailsTitle}</h3>
               <button
@@ -207,12 +266,23 @@ export function ProfileModal({
             </div>
 
             <dl className="grid grid-cols-1 sm:grid-cols-2 gap-x-6 gap-y-4 py-4 border-y border-[#E2E8E4]">
-              <div>
-                <dt className="text-xs text-[#4A5951]">{t.profileModal.fullName}</dt>
-                <dd className="text-sm font-semibold text-[#111C16] mt-0.5">
-                  {profile?.displayName || user?.displayName || t.profileModal.notProvided}
-                </dd>
-              </div>
+              {isFarmerRole && (
+                <div>
+                  <dt className="text-xs text-[#4A5951]">{xt.farmerNameLabel}</dt>
+                  <dd className="text-sm font-semibold text-[#111C16] mt-0.5">
+                    {getFarmerNameForProfile(profile, t.profileModal.notProvided)}
+                  </dd>
+                </div>
+              )}
+
+              {isProviderRole && (
+                <div>
+                  <dt className="text-xs text-[#4A5951]">{xt.providerNameLabel}</dt>
+                  <dd className="text-sm font-semibold text-[#111C16] mt-0.5">
+                    {getProviderNameForProfile(profile, t.profileModal.notProvided)}
+                  </dd>
+                </div>
+              )}
 
               <div>
                 <dt className="text-xs text-[#4A5951]">{t.profileModal.phoneNumber}</dt>
@@ -220,6 +290,15 @@ export function ProfileModal({
                   {resolvedPhone}
                 </dd>
               </div>
+
+              {isProviderRole && (
+                <div>
+                  <dt className="text-xs text-[#4A5951]">Provider Contact Phone</dt>
+                  <dd className="text-sm font-semibold text-[#111C16] mt-0.5 font-mono-num">
+                    {resolvedProviderPhone}
+                  </dd>
+                </div>
+              )}
 
               <div>
                 <dt className="text-xs text-[#4A5951]">{t.profileModal.primaryRole}</dt>
@@ -250,7 +329,7 @@ export function ProfileModal({
                 </div>
               )}
 
-              {profile?.businessName && (
+              {isProviderRole && profile?.businessName && (
                 <div className="sm:col-span-2">
                   <dt className="text-xs text-[#4A5951]">{t.profileModal.businessName}</dt>
                   <dd className="text-sm font-semibold text-[#111C16] mt-0.5">
@@ -259,6 +338,45 @@ export function ProfileModal({
                 </div>
               )}
             </dl>
+
+            <div className="bg-[#F7F9F7] border border-[#E2E8E4] rounded-xl p-4 space-y-2.5">
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex items-center gap-1.5 text-xs font-bold text-[#111C16]">
+                  <MapPin className="w-3.5 h-3.5 text-emerald-700" />
+                  <span>
+                    {isProviderRole ? xt.addressBookTitleProvider : xt.addressBookTitleFarmer} (
+                    {roleSavedAddresses.length})
+                  </span>
+                </div>
+                {onOpenAddressBook && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      onClose();
+                      onOpenAddressBook();
+                    }}
+                    className="text-xs font-semibold text-emerald-800 hover:underline cursor-pointer"
+                  >
+                    {xt.changeAddressBtn}
+                  </button>
+                )}
+              </div>
+              {roleSavedAddresses.length === 0 ? (
+                <p className="text-xs text-[#4A5951]">{xt.noAddressesSaved}</p>
+              ) : (
+                <div className="space-y-1.5">
+                  {roleSavedAddresses.map((addr) => (
+                    <div
+                      key={addr.id}
+                      className="text-xs text-[#4A5951] bg-white border border-[#E2E8E4] rounded-lg px-3 py-2"
+                    >
+                      <span className="font-semibold text-[#111C16]">{addr.label}: </span>
+                      <span>{formatSavedAddress(addr)}</span>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
 
             <div className="flex flex-wrap items-center justify-between gap-3">
               <button
@@ -270,21 +388,35 @@ export function ProfileModal({
                 <span>{t.profileModal.signOut}</span>
               </button>
 
-              {onClearBookings && (
-                <button
-                  type="button"
-                  onClick={handleResetBookings}
-                  disabled={clearingBookings}
-                  className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-[#111C16] border border-[#E2E8E4] rounded-lg hover:bg-[#F7F9F7] disabled:opacity-50 cursor-pointer"
-                >
-                  <RotateCcw className="w-3.5 h-3.5" />
-                  <span>
-                    {clearingBookings
-                      ? t.profileModal.clearingBookings
-                      : `${t.profileModal.clearBookings}${bookingCount > 0 ? ` (${bookingCount})` : ''}`}
-                  </span>
-                </button>
-              )}
+              <div className="flex flex-wrap items-center gap-2">
+                {onLoadDemoData && (
+                  <button
+                    type="button"
+                    onClick={handleTriggerDemoData}
+                    disabled={loadingDemo || clearingBookings}
+                    className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold bg-emerald-50 border border-emerald-700/30 text-emerald-900 rounded-lg hover:bg-emerald-100 disabled:opacity-50 cursor-pointer"
+                  >
+                    <Tractor className="w-3.5 h-3.5 text-emerald-700" />
+                    <span>{loadingDemo ? xt.loadingDemoData : xt.loadDemoDataBtn}</span>
+                  </button>
+                )}
+
+                {onClearBookings && (
+                  <button
+                    type="button"
+                    onClick={handleResetBookings}
+                    disabled={clearingBookings || loadingDemo}
+                    className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-[#111C16] border border-[#E2E8E4] rounded-lg hover:bg-[#F7F9F7] disabled:opacity-50 cursor-pointer"
+                  >
+                    <RotateCcw className="w-3.5 h-3.5" />
+                    <span>
+                      {clearingBookings
+                        ? t.profileModal.clearingBookings
+                        : `${t.profileModal.clearBookings}${bookingCount > 0 ? ` (${bookingCount})` : ''}`}
+                    </span>
+                  </button>
+                )}
+              </div>
             </div>
           </div>
         ) : (
@@ -295,42 +427,43 @@ export function ProfileModal({
               </div>
             )}
 
-            <div>
-              <label className="block text-xs font-medium text-[#111C16] mb-1.5">
-                {t.profileModal.primaryRole}
-              </label>
-              <div className="grid grid-cols-2 gap-2">
-                {(['farmer', 'provider'] as UserRole[]).map((r) => (
-                  <button
-                    key={r}
-                    type="button"
-                    onClick={() => setRole(r)}
-                    className={`py-2 px-3 text-xs font-semibold rounded-lg border cursor-pointer ${
-                      role === r
-                        ? 'bg-emerald-700 text-white border-emerald-700'
-                        : 'bg-white text-[#4A5951] border-[#E2E8E4]'
-                    }`}
-                  >
-                    {r === 'farmer' ? t.profileModal.farmerRole : t.profileModal.providerRole}
-                  </button>
-                ))}
-              </div>
+            <div className="p-3 bg-[#F7F9F7] border border-[#E2E8E4] rounded-lg text-xs text-[#4A5951]">
+              <span className="font-semibold text-[#111C16]">{t.profileModal.primaryRole}: </span>
+              <span>{resolvedRoleLabel}</span>
             </div>
 
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-              <div>
-                <label className="block text-xs font-medium text-[#111C16] mb-1">
-                  {t.profileModal.fullName}
-                </label>
-                <input
-                  type="text"
-                  required
-                  maxLength={100}
-                  value={displayName}
-                  onChange={(e) => setDisplayName(e.target.value)}
-                  className="w-full px-3 py-2 border border-[#E2E8E4] rounded-lg text-sm"
-                />
-              </div>
+              {isFarmerRole && (
+                <div>
+                  <label className="block text-xs font-medium text-[#111C16] mb-1">
+                    {xt.farmerNameLabel}
+                  </label>
+                  <input
+                    type="text"
+                    required
+                    maxLength={100}
+                    value={farmerDisplayName}
+                    onChange={(e) => setFarmerDisplayName(e.target.value)}
+                    className="w-full px-3 py-2 border border-[#E2E8E4] rounded-lg text-sm"
+                  />
+                </div>
+              )}
+
+              {isProviderRole && (
+                <div>
+                  <label className="block text-xs font-medium text-[#111C16] mb-1">
+                    {xt.providerNameLabel}
+                  </label>
+                  <input
+                    type="text"
+                    required
+                    maxLength={100}
+                    value={providerDisplayName}
+                    onChange={(e) => setProviderDisplayName(e.target.value)}
+                    className="w-full px-3 py-2 border border-[#E2E8E4] rounded-lg text-sm"
+                  />
+                </div>
+              )}
 
               <div>
                 <label className="block text-xs font-medium text-[#111C16] mb-1">
@@ -346,6 +479,22 @@ export function ProfileModal({
                   className="w-full px-3 py-2 border border-[#E2E8E4] rounded-lg text-sm font-mono-num"
                 />
               </div>
+
+              {isProviderRole && (
+                <div>
+                  <label className="block text-xs font-medium text-[#111C16] mb-1">
+                    Provider Contact Phone
+                  </label>
+                  <input
+                    type="tel"
+                    maxLength={24}
+                    value={providerPhone}
+                    onChange={(e) => setProviderPhone(e.target.value)}
+                    placeholder="+91 98765 43210"
+                    className="w-full px-3 py-2 border border-[#E2E8E4] rounded-lg text-sm font-mono-num"
+                  />
+                </div>
+              )}
             </div>
 
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
@@ -403,7 +552,7 @@ export function ProfileModal({
               />
             </div>
 
-            {role === 'provider' && (
+            {isProviderRole && (
               <div className="pt-3 border-t border-[#E2E8E4]">
                 <label className="block text-xs font-medium text-[#111C16] mb-1">
                   {t.profileModal.businessName}
@@ -470,7 +619,22 @@ export function NotificationsModal({
   onClose,
   onMarkRead,
 }: NotificationsModalProps) {
+  const [busyId, setBusyId] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
+
   if (!open) return null;
+
+  const handleMarkRead = async (id: string) => {
+    setBusyId(id);
+    setError(null);
+    try {
+      await onMarkRead(id);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Unable to mark notification as read.');
+    } finally {
+      setBusyId(null);
+    }
+  };
 
   return (
     <div
@@ -493,6 +657,12 @@ export function NotificationsModal({
           </button>
         </div>
 
+        {error && (
+          <div role="alert" className="p-2.5 bg-red-50 border border-red-200 rounded-lg text-xs text-red-800">
+            {error}
+          </div>
+        )}
+
         {notifications.length === 0 ? (
           <p className="text-sm text-[#4A5951] py-6 text-center">
             {t.profileModal.noNotifications}
@@ -514,9 +684,10 @@ export function NotificationsModal({
                   {!n.isRead && (
                     <button
                       type="button"
-                      onClick={() => onMarkRead(n.id)}
+                      disabled={busyId === n.id}
+                      onClick={() => void handleMarkRead(n.id)}
                       aria-label="Mark notification as read"
-                      className="p-1 text-emerald-800 hover:bg-emerald-100 rounded cursor-pointer shrink-0"
+                      className="p-1 text-emerald-800 hover:bg-emerald-100 rounded cursor-pointer shrink-0 disabled:opacity-50"
                     >
                       <Check className="w-3.5 h-3.5" />
                     </button>

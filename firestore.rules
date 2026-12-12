@@ -39,6 +39,16 @@ service cloud.firestore {
         );
     }
 
+    // Pillar 5: Bounded Photo List Validation (max 4 bounded URLs / compressed thumbnails)
+    function isValidPhotoList(photos) {
+      return photos is list
+        && photos.size() <= 4
+        && (photos.size() < 1 || (photos[0] is string && photos[0].size() <= 180000))
+        && (photos.size() < 2 || (photos[1] is string && photos[1].size() <= 180000))
+        && (photos.size() < 3 || (photos[2] is string && photos[2].size() <= 180000))
+        && (photos.size() < 4 || (photos[3] is string && photos[3].size() <= 180000));
+    }
+
     // Validation Blueprints (Pillar 2)
     function isValidUserProfile(data) {
       return data.keys().hasAll([
@@ -47,14 +57,30 @@ service cloud.firestore {
           'serviceRadiusKm', 'licenceNumber', 'createdAt', 'updatedAt'
         ])
         && data.keys().hasOnly([
-          'uid', 'displayName', 'photoUrl', 'role', 'location', 'district',
-          'preferredLanguage', 'businessName', 'verificationStatus',
-          'serviceRadiusKm', 'licenceNumber', 'createdAt', 'updatedAt'
+          'uid', 'displayName', 'photoUrl', 'role', 'allowedRoles',
+          'farmerDisplayName', 'farmerLocation', 'farmerDistrict',
+          'providerDisplayName', 'providerPhotoUrl', 'providerLocation', 'providerDistrict',
+          'location', 'district', 'preferredLanguage', 'businessName',
+          'verificationStatus', 'serviceRadiusKm', 'licenceNumber', 'createdAt', 'updatedAt'
         ])
         && isValidId(data.uid)
         && data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 100
         && data.photoUrl is string && data.photoUrl.size() <= 500
         && data.role in ['farmer', 'provider']
+        && (!('allowedRoles' in data) || (
+          data.allowedRoles is list
+          && data.allowedRoles.size() >= 1
+          && data.allowedRoles.size() <= 2
+          && data.allowedRoles.hasOnly(['farmer', 'provider'])
+          && data.role in data.allowedRoles
+        ))
+        && (!('farmerDisplayName' in data) || (data.farmerDisplayName is string && data.farmerDisplayName.size() <= 100))
+        && (!('farmerLocation' in data) || (data.farmerLocation is string && data.farmerLocation.size() <= 120))
+        && (!('farmerDistrict' in data) || (data.farmerDistrict is string && data.farmerDistrict.size() <= 80))
+        && (!('providerDisplayName' in data) || (data.providerDisplayName is string && data.providerDisplayName.size() <= 100))
+        && (!('providerPhotoUrl' in data) || (data.providerPhotoUrl is string && data.providerPhotoUrl.size() <= 500))
+        && (!('providerLocation' in data) || (data.providerLocation is string && data.providerLocation.size() <= 120))
+        && (!('providerDistrict' in data) || (data.providerDistrict is string && data.providerDistrict.size() <= 80))
         && data.location is string && data.location.size() >= 1 && data.location.size() <= 120
         && data.district is string && data.district.size() >= 1 && data.district.size() <= 80
         && data.preferredLanguage in ['English', 'Kannada', 'Hindi', 'Telugu']
@@ -68,11 +94,41 @@ service cloud.firestore {
 
     function isValidUserPrivateInfo(data) {
       return data.keys().hasAll(['uid', 'email', 'phone', 'address', 'updatedAt'])
-        && data.keys().hasOnly(['uid', 'email', 'phone', 'address', 'updatedAt'])
+        && data.keys().hasOnly(['uid', 'email', 'phone', 'providerPhone', 'address', 'updatedAt'])
         && isValidId(data.uid)
         && data.email is string && data.email.size() <= 120
         && data.phone is string && data.phone.size() <= 24
+        && (!('providerPhone' in data) || (data.providerPhone is string && data.providerPhone.size() <= 24))
         && data.address is string && data.address.size() <= 240
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidSavedAddress(data) {
+      return data.keys().hasAll([
+          'id', 'uid', 'roleType', 'label', 'surveyOrHouseNo', 'village',
+          'taluk', 'district', 'pincode', 'landmark', 'landAreaNote',
+          'lat', 'lng', 'isDefault', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'uid', 'roleType', 'label', 'surveyOrHouseNo', 'village',
+          'taluk', 'district', 'pincode', 'landmark', 'landAreaNote',
+          'lat', 'lng', 'isDefault', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.id)
+        && isValidId(data.uid)
+        && data.roleType in ['farmer', 'provider']
+        && data.label is string && data.label.size() >= 1 && data.label.size() <= 60
+        && data.surveyOrHouseNo is string && data.surveyOrHouseNo.size() <= 80
+        && data.village is string && data.village.size() >= 2 && data.village.size() <= 100
+        && data.taluk is string && data.taluk.size() <= 80
+        && data.district is string && data.district.size() >= 2 && data.district.size() <= 80
+        && data.pincode is string && data.pincode.size() <= 12
+        && data.landmark is string && data.landmark.size() <= 120
+        && data.landAreaNote is string && data.landAreaNote.size() <= 120
+        && data.lat is number && data.lat >= -90 && data.lat <= 90
+        && data.lng is number && data.lng >= -180 && data.lng <= 180
+        && data.isDefault is bool
+        && data.createdAt is timestamp
         && data.updatedAt is timestamp;
     }
 
@@ -105,30 +161,44 @@ service cloud.firestore {
           'imageKey', 'isAvailable', 'isActive', 'createdAt', 'updatedAt'
         ])
         && data.keys().hasOnly([
-          'id', 'providerId', 'providerName', 'providerVerified', 'categoryId',
-          'categoryName', 'subcategory', 'title', 'description', 'price', 'priceUnit',
-          'location', 'district', 'lat', 'lng', 'equipmentDetails', 'licenceInfo',
-          'imageKey', 'isAvailable', 'isActive', 'createdAt', 'updatedAt'
+          'id', 'providerId', 'providerName', 'providerVerified', 'listingType',
+          'categoryId', 'categoryName', 'subcategory', 'title',
+          'brand', 'horsepower', 'tractorCategory',
+          'description', 'price', 'priceUnit', 'pricePerHour', 'pricePerAcre', 'pricePerDay',
+          'additionalCharges', 'location', 'district', 'lat', 'lng', 'coverageRadiusKm',
+          'equipmentDetails', 'licenceInfo', 'imageKey', 'photoUrls',
+          'isAvailable', 'isDisabled', 'isActive', 'createdAt', 'updatedAt'
         ])
         && isValidId(data.id)
         && isValidId(data.providerId)
         && data.providerName is string && data.providerName.size() >= 1 && data.providerName.size() <= 100
         && data.providerVerified is bool
+        && (!('listingType' in data) || data.listingType in ['tractor', 'service'])
         && isValidId(data.categoryId)
         && data.categoryName is string && data.categoryName.size() >= 1 && data.categoryName.size() <= 80
         && data.subcategory is string && data.subcategory.size() <= 80
         && data.title is string && data.title.size() >= 3 && data.title.size() <= 140
+        && (!('brand' in data) || (data.brand is string && data.brand.size() <= 80))
+        && (!('horsepower' in data) || (data.horsepower is number && data.horsepower >= 0 && data.horsepower <= 1000))
+        && (!('tractorCategory' in data) || (data.tractorCategory is string && data.tractorCategory.size() <= 60))
         && data.description is string && data.description.size() >= 5 && data.description.size() <= 1000
         && data.price is number && data.price >= 0 && data.price <= 10000000
         && data.priceUnit in ['hour', 'acre', 'day', 'trip', 'quintal', 'kg', 'sample', 'fixed']
+        && (!('pricePerHour' in data) || (data.pricePerHour is number && data.pricePerHour >= 0 && data.pricePerHour <= 10000000))
+        && (!('pricePerAcre' in data) || (data.pricePerAcre is number && data.pricePerAcre >= 0 && data.pricePerAcre <= 10000000))
+        && (!('pricePerDay' in data) || (data.pricePerDay is number && data.pricePerDay >= 0 && data.pricePerDay <= 10000000))
+        && (!('additionalCharges' in data) || (data.additionalCharges is string && data.additionalCharges.size() <= 200))
         && data.location is string && data.location.size() >= 2 && data.location.size() <= 120
         && data.district is string && data.district.size() >= 2 && data.district.size() <= 80
         && data.lat is number && data.lat >= -90 && data.lat <= 90
         && data.lng is number && data.lng >= -180 && data.lng <= 180
+        && (!('coverageRadiusKm' in data) || (data.coverageRadiusKm is number && data.coverageRadiusKm >= 1 && data.coverageRadiusKm <= 500))
         && data.equipmentDetails is string && data.equipmentDetails.size() <= 300
         && data.licenceInfo is string && data.licenceInfo.size() <= 100
         && data.imageKey is string && data.imageKey.size() <= 200
+        && (!('photoUrls' in data) || isValidPhotoList(data.photoUrls))
         && data.isAvailable is bool
+        && (!('isDisabled' in data) || data.isDisabled is bool)
         && data.isActive is bool
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
@@ -143,21 +213,28 @@ service cloud.firestore {
           'responseDeadlineAt', 'createdAt', 'updatedAt'
         ])
         && data.keys().hasOnly([
-          'id', 'serviceId', 'serviceTitle', 'categoryName', 'farmerId', 'farmerName',
-          'farmerPhone', 'providerId', 'providerName', 'scheduledDate', 'scheduledTime',
-          'serviceLocation', 'quantity', 'priceUnit', 'unitPrice', 'totalAmount',
-          'paymentStatus', 'paymentRef', 'status', 'notes', 'hasReview',
+          'id', 'serviceId', 'serviceTitle', 'categoryName', 'equipmentDetails',
+          'farmerId', 'farmerName', 'farmerPhone', 'farmerLat', 'farmerLng',
+          'providerId', 'providerName', 'providerPhone', 'providerPhotoUrl',
+          'scheduledDate', 'scheduledTime', 'serviceLocation', 'quantity',
+          'priceUnit', 'unitPrice', 'totalAmount', 'paymentStatus', 'paymentRef',
+          'status', 'rejectionReason', 'notes', 'hasReview',
           'responseDeadlineAt', 'createdAt', 'updatedAt'
         ])
         && isValidId(data.id)
         && isValidId(data.serviceId)
         && data.serviceTitle is string && data.serviceTitle.size() >= 1 && data.serviceTitle.size() <= 140
         && data.categoryName is string && data.categoryName.size() >= 1 && data.categoryName.size() <= 80
+        && (!('equipmentDetails' in data) || (data.equipmentDetails is string && data.equipmentDetails.size() <= 300))
         && isValidId(data.farmerId)
         && data.farmerName is string && data.farmerName.size() >= 1 && data.farmerName.size() <= 100
         && data.farmerPhone is string && data.farmerPhone.size() <= 24
+        && (!('farmerLat' in data) || (data.farmerLat is number && data.farmerLat >= -90 && data.farmerLat <= 90))
+        && (!('farmerLng' in data) || (data.farmerLng is number && data.farmerLng >= -180 && data.farmerLng <= 180))
         && isValidId(data.providerId)
         && data.providerName is string && data.providerName.size() >= 1 && data.providerName.size() <= 100
+        && (!('providerPhone' in data) || (data.providerPhone is string && data.providerPhone.size() <= 24))
+        && (!('providerPhotoUrl' in data) || (data.providerPhotoUrl is string && data.providerPhotoUrl.size() <= 500))
         && data.scheduledDate is string && data.scheduledDate.size() >= 8 && data.scheduledDate.size() <= 20
         && data.scheduledTime is string && data.scheduledTime.size() >= 2 && data.scheduledTime.size() <= 30
         && data.serviceLocation is string && data.serviceLocation.size() >= 2 && data.serviceLocation.size() <= 200
@@ -168,6 +245,7 @@ service cloud.firestore {
         && data.paymentStatus in ['pending', 'paid_test', 'refunded']
         && data.paymentRef is string && data.paymentRef.size() <= 80
         && data.status in ['pending', 'accepted', 'rejected', 'active', 'completed', 'cancelled']
+        && (!('rejectionReason' in data) || (data.rejectionReason is string && data.rejectionReason.size() <= 300))
         && data.notes is string && data.notes.size() <= 500
         && data.hasReview is bool
         && data.responseDeadlineAt is string && data.responseDeadlineAt.size() <= 40
@@ -257,10 +335,20 @@ service cloud.firestore {
         && (
           (isOwner(userId)
             && incoming().diff(existing()).affectedKeys().hasOnly([
-              'displayName', 'photoUrl', 'role', 'location', 'district',
-              'preferredLanguage', 'businessName', 'verificationStatus',
-              'serviceRadiusKm', 'licenceNumber', 'updatedAt'
+              'displayName', 'photoUrl', 'role', 'allowedRoles',
+              'farmerDisplayName', 'farmerLocation', 'farmerDistrict',
+              'providerDisplayName', 'providerPhotoUrl', 'providerLocation', 'providerDistrict',
+              'location', 'district', 'preferredLanguage', 'businessName',
+              'verificationStatus', 'serviceRadiusKm', 'licenceNumber', 'updatedAt'
             ])
+            && (
+              (!('allowedRoles' in existing()) && (!('allowedRoles' in incoming()) || incoming().allowedRoles == [existing().role]))
+              || ('allowedRoles' in existing() && 'allowedRoles' in incoming() && incoming().allowedRoles == existing().allowedRoles)
+            )
+            && (
+              ('allowedRoles' in existing() && incoming().role in existing().allowedRoles)
+              || (!('allowedRoles' in existing()) && incoming().role == existing().role)
+            )
             && (
               incoming().verificationStatus == existing().verificationStatus
               || incoming().verificationStatus in ['none', 'pending']
@@ -268,7 +356,7 @@ service cloud.firestore {
           )
           || (isAdmin()
             && incoming().diff(existing()).affectedKeys().hasOnly([
-              'verificationStatus', 'updatedAt'
+              'verificationStatus', 'allowedRoles', 'updatedAt'
             ])
           )
         );
@@ -285,7 +373,44 @@ service cloud.firestore {
           && isValidUserPrivateInfo(incoming())
           && incoming().uid == existing().uid
           && incoming().updatedAt == request.time
-          && incoming().diff(existing()).affectedKeys().hasOnly(['email', 'phone', 'address', 'updatedAt']);
+          && incoming().diff(existing()).affectedKeys().hasOnly(['email', 'phone', 'providerPhone', 'address', 'updatedAt']);
+      }
+
+      match /addresses/{addressId} {
+        allow get: if isValidId(addressId)
+          && (isOwner(userId) || isAdmin())
+          && existing().uid == userId;
+        allow list: if isSignedIn()
+          && (isOwner(userId) || isAdmin())
+          && existing().uid == userId;
+        allow create: if isVerifiedUser()
+          && isValidId(addressId)
+          && isValidSavedAddress(incoming())
+          && incoming().id == addressId
+          && incoming().uid == request.auth.uid
+          && isOwner(userId)
+          && (
+            exists(/databases/$(database)/documents/users/$(userId))
+            || existsAfter(/databases/$(database)/documents/users/$(userId))
+          )
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time;
+        allow update: if isVerifiedUser()
+          && isValidId(addressId)
+          && isValidSavedAddress(incoming())
+          && (isOwner(userId) || isAdmin())
+          && incoming().id == existing().id
+          && incoming().uid == existing().uid
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly([
+            'roleType', 'label', 'surveyOrHouseNo', 'village', 'taluk',
+            'district', 'pincode', 'landmark', 'landAreaNote', 'lat', 'lng',
+            'isDefault', 'updatedAt'
+          ]);
+        allow delete: if isSignedIn()
+          && isValidId(addressId)
+          && (isOwner(userId) || isAdmin());
       }
     }
 
@@ -351,14 +476,17 @@ service cloud.firestore {
         && (
           (existing().providerId == request.auth.uid
             && incoming().diff(existing()).affectedKeys().hasOnly([
-              'providerName', 'categoryId', 'categoryName', 'subcategory', 'title',
-              'description', 'price', 'priceUnit', 'location', 'district', 'lat', 'lng',
-              'equipmentDetails', 'licenceInfo', 'imageKey', 'isAvailable', 'updatedAt'
+              'providerName', 'listingType', 'categoryId', 'categoryName', 'subcategory', 'title',
+              'brand', 'horsepower', 'tractorCategory',
+              'description', 'price', 'priceUnit', 'pricePerHour', 'pricePerAcre', 'pricePerDay',
+              'additionalCharges', 'location', 'district', 'lat', 'lng', 'coverageRadiusKm',
+              'equipmentDetails', 'licenceInfo', 'imageKey', 'photoUrls',
+              'isAvailable', 'isDisabled', 'updatedAt'
             ])
           )
           || (isAdmin()
             && incoming().diff(existing()).affectedKeys().hasOnly([
-              'providerVerified', 'isActive', 'isAvailable', 'updatedAt'
+              'providerVerified', 'isActive', 'isAvailable', 'isDisabled', 'updatedAt'
             ])
           )
         );
@@ -419,7 +547,9 @@ service cloud.firestore {
             existing().providerId == request.auth.uid
             && existing().status == 'pending'
             && incoming().status in ['accepted', 'rejected']
-            && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'paymentStatus', 'updatedAt'])
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'status', 'paymentStatus', 'providerPhone', 'providerPhotoUrl', 'rejectionReason', 'updatedAt'
+            ])
           )
           || (
             existing().providerId == request.auth.uid

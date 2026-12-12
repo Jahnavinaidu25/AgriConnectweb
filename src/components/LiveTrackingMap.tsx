@@ -399,6 +399,90 @@ export function BookingLiveTrackerMap({
   );
 }
 
+function MapViewportSync({ lat, lng, zoom }: { lat: number; lng: number; zoom?: number }) {
+  const map = useMap();
+  useEffect(() => {
+    if (!map) return;
+    if (typeof map.panTo === 'function') {
+      map.panTo({ lat, lng });
+    }
+    if (typeof zoom === 'number' && typeof map.setZoom === 'function') {
+      map.setZoom(zoom);
+    }
+  }, [map, lat, lng, zoom]);
+  return null;
+}
+
+interface FarmLocationPreviewMapProps {
+  t: TranslationBundle;
+  lat: number;
+  lng: number;
+  label: string;
+  heightClass?: string;
+}
+
+export function FarmLocationPreviewMap({
+  t,
+  lat,
+  lng,
+  label,
+  heightClass = 'h-[190px]',
+}: FarmLocationPreviewMapProps) {
+  const [openInfo, setOpenInfo] = useState(false);
+
+  if (!GOOGLE_MAPS_API_KEY) {
+    return (
+      <div
+        className={`${heightClass} w-full rounded-xl border border-[#E2E8E4] bg-[#F7F9F7] flex flex-col items-center justify-center p-4 text-center`}
+      >
+        <MapPin className="w-5 h-5 text-emerald-700 mb-1" />
+        <p className="text-xs font-medium text-[#111C16]">{label}</p>
+        <p className="text-[11px] font-mono-num text-[#4A5951] mt-0.5">
+          {lat.toFixed(5)}, {lng.toFixed(5)}
+        </p>
+      </div>
+    );
+  }
+
+  return (
+    <APIProvider apiKey={GOOGLE_MAPS_API_KEY} libraries={['marker']}>
+      <MapsStatusGuard t={t}>
+        <div className={`${heightClass} w-full rounded-xl overflow-hidden border border-[#E2E8E4] bg-slate-100`}>
+          <GoogleMap
+            mapId="DEMO_MAP_ID"
+            defaultCenter={{ lat, lng }}
+            defaultZoom={13}
+            gestureHandling="cooperative"
+            streetViewControl={false}
+            mapTypeControl={false}
+            internalUsageAttributionIds={ATTRIBUTION_IDS}
+            style={{ width: '100%', height: '100%' }}
+          >
+            <MapViewportSync lat={lat} lng={lng} zoom={13} />
+            <AdvancedMarker
+              position={{ lat, lng }}
+              onClick={() => setOpenInfo(true)}
+              title={label}
+            >
+              <Pin background="#d97706" borderColor="#92400e" glyphColor="#ffffff">
+                <MapPin className="w-4 h-4" />
+              </Pin>
+            </AdvancedMarker>
+            {openInfo && (
+              <InfoWindow position={{ lat, lng }} onCloseClick={() => setOpenInfo(false)}>
+                <div className="p-1 text-xs space-y-0.5 max-w-[200px]">
+                  <div className="font-bold text-[#111C16]">{t.mapTracking.farmerPinLabel}</div>
+                  <div className="text-[#4A5951]">{label}</div>
+                </div>
+              </InfoWindow>
+            )}
+          </GoogleMap>
+        </div>
+      </MapsStatusGuard>
+    </APIProvider>
+  );
+}
+
 interface MarketplaceServicesMapProps {
   t: TranslationBundle;
   hub: LocationHub;
@@ -446,13 +530,15 @@ export function MarketplaceServicesMap({
             <GoogleMap
               mapId="DEMO_MAP_ID"
               defaultCenter={{ lat: hub.lat, lng: hub.lng }}
-              defaultZoom={9}
+              defaultZoom={10}
               gestureHandling="cooperative"
               streetViewControl={false}
               mapTypeControl={false}
               internalUsageAttributionIds={ATTRIBUTION_IDS}
               style={{ width: '100%', height: '100%' }}
             >
+              <MapViewportSync lat={hub.lat} lng={hub.lng} />
+
               {/* Farmer's selected area center marker */}
               <AdvancedMarker
                 position={{ lat: hub.lat, lng: hub.lng }}
@@ -489,7 +575,7 @@ export function MarketplaceServicesMap({
                   position={{ lat: activeService.lat, lng: activeService.lng }}
                   onCloseClick={() => setActiveId(null)}
                 >
-                  <div className="p-1 space-y-1.5 min-w-[180px] max-w-[230px]">
+                  <div className="p-1 space-y-1.5 min-w-[190px] max-w-[240px]">
                     <div className="flex items-center justify-between gap-2">
                       <span className="font-bold text-sm text-[#111C16]">
                         {activeService.displayTitle}
@@ -498,6 +584,17 @@ export function MarketplaceServicesMap({
                         <ShieldCheck className="w-3.5 h-3.5 text-emerald-700 shrink-0" />
                       )}
                     </div>
+                    {(activeService.horsepower || activeService.tractorCategory) && (
+                      <div className="text-[11px] font-medium text-emerald-800">
+                        {[
+                          activeService.brand,
+                          activeService.horsepower ? `${activeService.horsepower} HP` : '',
+                          activeService.tractorCategory,
+                        ]
+                          .filter(Boolean)
+                          .join(' · ')}
+                      </div>
+                    )}
                     <div className="text-xs text-[#4A5951]">
                       {activeService.providerName} · {activeService.district} ({activeService.distanceKm} km)
                     </div>

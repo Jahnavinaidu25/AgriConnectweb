@@ -13,10 +13,11 @@ export const dirtyDozenPayloads = [
     expected: 'PERMISSION_DENIED',
   },
   {
-    name: '02_role_spoof_shadow_field',
+    name: '02_role_spoof_shadow_field_or_escalation',
     path: '/users/u1',
     operation: 'update',
-    payload: { isAdmin: true },
+    existingAllowedRoles: ['farmer'],
+    payload: { isAdmin: true, role: 'provider' },
     expected: 'PERMISSION_DENIED',
   },
   {
@@ -66,7 +67,7 @@ export const dirtyDozenPayloads = [
     expected: 'PERMISSION_DENIED',
   },
   {
-    name: '09_unrelated_provider_accept_booking',
+    name: '09_unrelated_provider_accept_or_double_accept',
     path: '/bookings/b1',
     operation: 'update',
     callerUid: 'p2',

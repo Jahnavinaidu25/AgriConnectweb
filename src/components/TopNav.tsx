@@ -1,18 +1,21 @@
 import type { User } from 'firebase/auth';
-import { Tractor, User as UserIcon } from 'lucide-react';
+import { Bell, Tractor, User as UserIcon } from 'lucide-react';
+import { EXTRA_TRANSLATIONS } from '../data/extraTranslations';
 import { TranslationBundle } from '../data/i18n';
-import { UserRole } from '../types/marketplace';
+import { PreferredLanguage, UserRole } from '../types/marketplace';
 
 export type AppView = 'marketplace' | 'bookings' | 'provider' | 'admin';
 
 interface TopNavProps {
   activeView: AppView;
   onNavigate: (view: AppView) => void;
-  onSwitchRole: (nextRole: UserRole) => void;
   user: User | null;
   isAuthenticated?: boolean;
   role: UserRole;
   isAdmin: boolean;
+  unreadNotifications: number;
+  language: PreferredLanguage;
+  onOpenNotifications: () => void;
   onOpenAuthOrProfile: () => void;
   t: TranslationBundle;
 }
@@ -20,15 +23,19 @@ interface TopNavProps {
 export function TopNav({
   activeView,
   onNavigate,
-  onSwitchRole,
   user,
   isAuthenticated,
   role,
   isAdmin,
+  unreadNotifications,
+  language,
+  onOpenNotifications,
   onOpenAuthOrProfile,
   t,
 }: TopNavProps) {
   const signedIn = isAuthenticated ?? Boolean(user);
+  const xt = EXTRA_TRANSLATIONS[language];
+
   const navLinkClass = (view: AppView) =>
     `text-sm font-medium transition-colors whitespace-nowrap shrink-0 pb-0.5 border-b-2 cursor-pointer ${
       activeView === view
@@ -44,7 +51,7 @@ export function TopNav({
           { view: 'marketplace', label: t.nav.findServices },
           { view: 'bookings', label: t.nav.bookings },
         ]
-      : [];
+      : [{ view: 'provider', label: t.nav.providerHub }];
 
   if (isAdmin) {
     subLinks.push({ view: 'admin', label: t.nav.adminConsole });
@@ -65,59 +72,45 @@ export function TopNav({
           <span>AgriConnect</span>
         </button>
 
-        {/* Zone 2: Farmer / Service Provider Switcher Tab + Sub-navigation */}
+        {/* Zone 2: Separate Dashboard Role Indicator + Navigation Links */}
         <div className="hidden md:flex items-center gap-6">
-          <div
-            role="tablist"
-            aria-label="Dashboard switcher"
-            className="inline-flex items-center p-1 bg-[#F7F9F7] border border-[#E2E8E4] rounded-lg shrink-0"
-          >
-            <button
-              type="button"
-              role="tab"
-              aria-selected={role === 'farmer'}
-              onClick={() => onSwitchRole('farmer')}
-              className={`px-3.5 py-1.5 text-xs font-semibold rounded-md transition-colors whitespace-nowrap cursor-pointer ${
-                role === 'farmer'
-                  ? 'bg-emerald-700 text-white shadow-xs'
-                  : 'text-[#4A5951] hover:text-[#111C16]'
-              }`}
-            >
-              {t.nav.marketplace}
-            </button>
-            <button
-              type="button"
-              role="tab"
-              aria-selected={role === 'provider'}
-              onClick={() => onSwitchRole('provider')}
-              className={`px-3.5 py-1.5 text-xs font-semibold rounded-md transition-colors whitespace-nowrap cursor-pointer ${
-                role === 'provider'
-                  ? 'bg-emerald-700 text-white shadow-xs'
-                  : 'text-[#4A5951] hover:text-[#111C16]'
-              }`}
-            >
-              {t.nav.providerHub}
-            </button>
+          <div className="px-3 py-1.5 bg-[#F7F9F7] border border-[#E2E8E4] rounded-lg text-xs font-semibold text-emerald-900 whitespace-nowrap shrink-0">
+            {role === 'provider' ? t.nav.providerHub : t.nav.marketplace}
           </div>
 
-          {subLinks.length > 0 && (
-            <nav className="flex items-center gap-5">
-              {subLinks.map((item) => (
-                <button
-                  key={item.view}
-                  type="button"
-                  onClick={() => onNavigate(item.view)}
-                  className={navLinkClass(item.view)}
-                >
-                  {item.label}
-                </button>
-              ))}
-            </nav>
-          )}
+          <nav className="flex items-center gap-5">
+            {subLinks.map((item) => (
+              <button
+                key={item.view}
+                type="button"
+                onClick={() => onNavigate(item.view)}
+                className={navLinkClass(item.view)}
+              >
+                {item.label}
+              </button>
+            ))}
+          </nav>
         </div>
 
-        {/* Zone 3: Upper-right Profile button */}
-        <div className="flex items-center shrink-0">
+        {/* Zone 3: Real-time Notifications + Upper-right Profile button */}
+        <div className="flex items-center gap-2.5 shrink-0">
+          {signedIn && (
+            <button
+              type="button"
+              onClick={onOpenNotifications}
+              aria-label={xt.notificationsBtn}
+              className="relative inline-flex items-center gap-1.5 px-3 py-2 text-sm font-medium bg-[#F7F9F7] border border-[#E2E8E4] text-[#111C16] rounded-lg hover:bg-slate-100 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+            >
+              <Bell className="w-4 h-4 text-emerald-700 shrink-0" />
+              <span className="hidden sm:inline text-xs font-semibold">{xt.notificationsBtn}</span>
+              {unreadNotifications > 0 && (
+                <span className="font-mono-num text-xs font-bold text-emerald-800">
+                  ({unreadNotifications})
+                </span>
+              )}
+            </button>
+          )}
+
           <button
             type="button"
             onClick={onOpenAuthOrProfile}
@@ -129,40 +122,11 @@ export function TopNav({
         </div>
       </div>
 
-      {/* Mobile single-row scrollable switcher & links */}
+      {/* Mobile single-row scrollable links */}
       <div className="md:hidden border-t border-[#E2E8E4] px-4 py-2 flex items-center gap-4 overflow-x-auto">
-        <div
-          role="tablist"
-          aria-label="Dashboard switcher"
-          className="inline-flex items-center p-0.5 bg-[#F7F9F7] border border-[#E2E8E4] rounded-lg shrink-0"
-        >
-          <button
-            type="button"
-            role="tab"
-            aria-selected={role === 'farmer'}
-            onClick={() => onSwitchRole('farmer')}
-            className={`px-2.5 py-1 text-xs font-semibold rounded-md whitespace-nowrap cursor-pointer ${
-              role === 'farmer'
-                ? 'bg-emerald-700 text-white'
-                : 'text-[#4A5951]'
-            }`}
-          >
-            {t.nav.marketplace}
-          </button>
-          <button
-            type="button"
-            role="tab"
-            aria-selected={role === 'provider'}
-            onClick={() => onSwitchRole('provider')}
-            className={`px-2.5 py-1 text-xs font-semibold rounded-md whitespace-nowrap cursor-pointer ${
-              role === 'provider'
-                ? 'bg-emerald-700 text-white'
-                : 'text-[#4A5951]'
-            }`}
-          >
-            {t.nav.providerHub}
-          </button>
-        </div>
+        <span className="px-2.5 py-1 bg-[#F7F9F7] border border-[#E2E8E4] rounded-md text-xs font-semibold text-emerald-900 whitespace-nowrap shrink-0">
+          {role === 'provider' ? t.nav.providerHub : t.nav.marketplace}
+        </span>
 
         {subLinks.map((item) => (
           <button

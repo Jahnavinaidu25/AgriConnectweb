@@ -1,35 +1,53 @@
 import { useEffect, useMemo, useState } from 'react';
 import {
+  BellOff,
   CheckCircle2,
   Edit3,
+  ExternalLink,
   Globe,
+  ImagePlus,
+  LocateFixed,
   MapPin,
   Navigation,
+  PauseCircle,
+  Phone,
+  PlayCircle,
   Plus,
+  Tractor,
   Trash2,
+  Wrench,
   X,
 } from 'lucide-react';
 import {
-  CATEGORY_FORM_CONFIGS,
   GENERATED_IMAGE_MAP,
   LOCATION_HUBS,
+  PROVIDER_SERVICE_CATEGORIES,
+  TRACTOR_CATEGORIES,
 } from '../data/catalog';
+import { EXTRA_TRANSLATIONS } from '../data/extraTranslations';
 import { LANGUAGE_LABELS, TranslationBundle } from '../data/i18n';
 import {
+  compressImageToDataUrl,
   getHubCoordsForLocation,
   subscribeToBookingTracking,
   upsertProviderTracking,
 } from '../services/firestoreService';
 import {
+  BLUEPRINT_LIMITS,
   Booking,
   BookingStatus,
+  ListingType,
   LiveTracking,
   PreferredLanguage,
   PriceUnit,
-  ServiceCategory,
+  SavedAddress,
   ServiceListing,
   UserProfile,
+  formatSavedAddress,
+  formatShortAddress,
+  getProviderNameForProfile,
 } from '../types/marketplace';
+import { FarmLocationPreviewMap } from './LiveTrackingMap';
 import { ServiceImage } from './ServiceImage';
 
 interface ProviderHubViewProps {
@@ -37,116 +55,196 @@ interface ProviderHubViewProps {
   language: PreferredLanguage;
   onChangeLanguage: (lang: PreferredLanguage) => void;
   profile: UserProfile | null;
-  categories: ServiceCategory[];
+  savedAddresses: SavedAddress[];
+  activeAddress: SavedAddress | null;
   myServices: ServiceListing[];
   incomingBookings: Booking[];
+  onOpenAddressBook: (initialView?: 'list' | 'add') => void;
   onOpenProfileModal: () => void;
   onSaveService: (params: {
     existing?: ServiceListing | null;
+    listingType: ListingType;
     categoryId: string;
     categoryName: string;
     subcategory: string;
     title: string;
+    brand?: string;
+    horsepower?: number;
+    tractorCategory?: string;
     description: string;
     price: number;
     priceUnit: PriceUnit;
+    pricePerHour?: number;
+    pricePerAcre?: number;
+    pricePerDay?: number;
+    additionalCharges?: string;
     location: string;
     district: string;
     lat: number;
     lng: number;
+    coverageRadiusKm: number;
     equipmentDetails: string;
     licenceInfo: string;
     imageKey: string;
+    photoUrls: string[];
     isAvailable: boolean;
+    isDisabled: boolean;
   }) => Promise<void>;
   onToggleAvailability: (svc: ServiceListing) => Promise<void>;
+  onToggleDisabled: (svc: ServiceListing) => Promise<void>;
   onDeleteService: (svc: ServiceListing) => Promise<void>;
-  onUpdateBookingStatus: (booking: Booking, nextStatus: BookingStatus) => Promise<void>;
+  onUpdateBookingStatus: (
+    booking: Booking,
+    nextStatus: BookingStatus,
+    rejectionReason?: string,
+  ) => Promise<void>;
+  onLoadDemoData?: () => Promise<void>;
 }
 
-const PRICE_UNITS: PriceUnit[] = [
-  'hour',
-  'acre',
-  'day',
-  'trip',
-  'quintal',
-  'kg',
-  'sample',
-  'fixed',
-];
+type ProviderTab = 'requests' | 'equipment' | 'services';
+type BookingStatusFilter = 'pending' | 'accepted' | 'active' | 'completed' | 'rejected' | 'cancelled';
+
+const PRICE_UNITS: PriceUnit[] = ['hour', 'acre', 'day', 'trip', 'fixed', 'quintal', 'kg', 'sample'];
 
 export function ProviderHubView({
   t,
   language,
   onChangeLanguage,
   profile,
-  categories,
+  savedAddresses,
+  activeAddress,
   myServices,
   incomingBookings,
+  onOpenAddressBook,
   onOpenProfileModal,
   onSaveService,
   onToggleAvailability,
+  onToggleDisabled,
   onDeleteService,
   onUpdateBookingStatus,
+  onLoadDemoData,
 }: ProviderHubViewProps) {
-  const [showForm, setShowForm] = useState(false);
+  const xt = EXTRA_TRANSLATIONS[language];
+  const providerAddresses = useMemo(
+    () => savedAddresses.filter((a) => a.roleType === 'provider'),
+    [savedAddresses],
+  );
+  const providerDisplay = getProviderNameForProfile(profile, t.providerView.hubLabel);
+  const providerHeading =
+    (profile?.businessName && profile.businessName.trim()) ||
+    (profile?.providerDisplayName && profile.providerDisplayName.trim()) ||
+    providerDisplay;
+
+  const [activeTab, setActiveTab] = useState<ProviderTab>('requests');
+  const [bookingStatusFilter, setBookingStatusFilter] = useState<BookingStatusFilter>('pending');
+  const [expandedFarmMapIds, setExpandedFarmMapIds] = useState<Record<string, boolean>>({});
+
+  // Reject reason modal state
+  const [rejectTarget, setRejectTarget] = useState<Booking | null>(null);
+  const [rejectReason, setRejectReason] = useState('');
+
+  // Equipment / Service Form Modal state
+  const [formMode, setFormMode] = useState<ListingType | null>(null);
   const [editing, setEditing] = useState<ServiceListing | null>(null);
 
-  const [categoryId, setCategoryId] = useState(categories[0]?.id ?? 'tractor');
-  const formConfig = CATEGORY_FORM_CONFIGS[categoryId] ?? CATEGORY_FORM_CONFIGS.tractor;
-  const localizedSubcategories =
-    t.providerForm.localizedSubcategories[categoryId] ?? formConfig.subcategories;
-  const localizedSpec =
-    t.providerForm.localizedSpecs[categoryId] ?? {
-      specLabel: formConfig.specLabel,
-      specPlaceholder: formConfig.specPlaceholder,
-    };
-
-  const [subcategoryIndex, setSubcategoryIndex] = useState(0);
+  const [serviceCatId, setServiceCatId] = useState(PROVIDER_SERVICE_CATEGORIES[0].id);
+  const [customCategoryName, setCustomCategoryName] = useState('');
+  const [subcategory, setSubcategory] = useState('');
   const [title, setTitle] = useState('');
+  const [brand, setBrand] = useState('');
+  const [horsepowerInput, setHorsepowerInput] = useState<string>('45');
+  const [tractorCategory, setTractorCategory] = useState<string>('45 HP Tractor');
   const [description, setDescription] = useState('');
-  const [price, setPrice] = useState(1100);
-  const [priceUnit, setPriceUnit] = useState<PriceUnit>(formConfig.defaultUnit);
-  const [hubName, setHubName] = useState(LOCATION_HUBS[0].name);
   const [equipmentDetails, setEquipmentDetails] = useState('');
-  const [imageKey, setImageKey] = useState(formConfig.defaultImageKey);
+  const [additionalCharges, setAdditionalCharges] = useState('');
+
+  const [priceUnit, setPriceUnit] = useState<PriceUnit>('hour');
+  const [primaryPrice, setPrimaryPrice] = useState<number>(1100);
+  const [pricePerHour, setPricePerHour] = useState<string>('1100');
+  const [pricePerAcre, setPricePerAcre] = useState<string>('');
+  const [pricePerDay, setPricePerDay] = useState<string>('');
+
+  const [hubName, setHubName] = useState(LOCATION_HUBS[0].name);
+  const [selectedListingAddressId, setSelectedListingAddressId] = useState<string>('');
+  const [customLat, setCustomLat] = useState<number | null>(null);
+  const [customLng, setCustomLng] = useState<number | null>(null);
+
+  const [imageKey, setImageKey] = useState('tractor_hero');
+  const [photoUrls, setPhotoUrls] = useState<string[]>([]);
+  const [uploadingPhotos, setUploadingPhotos] = useState(false);
+
   const [isAvailable, setIsAvailable] = useState(true);
+  const [isDisabled, setIsDisabled] = useState(false);
   const [saving, setSaving] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
+
+  const [busyServiceId, setBusyServiceId] = useState<string | null>(null);
   const [busyBookingId, setBusyBookingId] = useState<string | null>(null);
   const [busyTrackingId, setBusyTrackingId] = useState<string | null>(null);
-  const [bookingFilter, setBookingFilter] = useState<'open' | 'completed'>('open');
+  const [loadingDemo, setLoadingDemo] = useState(false);
   const [bookingActionBanner, setBookingActionBanner] = useState<string | null>(null);
   const [bookingActionError, setBookingActionError] = useState<string | null>(null);
   const [trackingByBooking, setTrackingByBooking] = useState<Record<string, LiveTracking | null>>({});
 
-  const pendingBookings = useMemo(
-    () => incomingBookings.filter((b) => b.status === 'pending'),
-    [incomingBookings],
+  const handleTriggerDemoData = async () => {
+    if (!onLoadDemoData || loadingDemo) return;
+    setLoadingDemo(true);
+    setBookingActionError(null);
+    try {
+      await onLoadDemoData();
+      setBookingActionBanner(xt.demoLoadedBanner);
+    } catch (err) {
+      setBookingActionError(err instanceof Error ? err.message : 'Unable to load demo data.');
+    } finally {
+      setLoadingDemo(false);
+    }
+  };
+
+  const myEquipment = useMemo(
+    () => myServices.filter((s) => s.listingType === 'tractor' || s.categoryId === 'tractor'),
+    [myServices],
   );
+
+  const myAgriServices = useMemo(
+    () => myServices.filter((s) => s.listingType !== 'tractor' && s.categoryId !== 'tractor'),
+    [myServices],
+  );
+
+  const bookingCounts = useMemo(() => {
+    const counts: Record<BookingStatusFilter, number> = {
+      pending: 0,
+      accepted: 0,
+      active: 0,
+      completed: 0,
+      rejected: 0,
+      cancelled: 0,
+    };
+    incomingBookings.forEach((b) => {
+      if (b.status in counts) {
+        counts[b.status as BookingStatusFilter] += 1;
+      }
+    });
+    return counts;
+  }, [incomingBookings]);
+
+  const filteredBookings = useMemo(
+    () => incomingBookings.filter((b) => b.status === bookingStatusFilter),
+    [incomingBookings, bookingStatusFilter],
+  );
+
   const activeBookings = useMemo(
     () => incomingBookings.filter((b) => b.status === 'accepted' || b.status === 'active'),
     [incomingBookings],
   );
-  const completedBookings = useMemo(
-    () => incomingBookings.filter((b) => b.status === 'completed'),
-    [incomingBookings],
-  );
-  const openTabBookings = useMemo(
-    () => incomingBookings.filter((b) => ['pending', 'accepted', 'active'].includes(b.status)),
-    [incomingBookings],
-  );
-  const historyTabBookings = useMemo(
-    () => incomingBookings.filter((b) => ['completed', 'rejected', 'cancelled'].includes(b.status)),
-    [incomingBookings],
-  );
 
   const totalEarnings = useMemo(
-    () => completedBookings.reduce((sum, b) => sum + b.totalAmount, 0),
-    [completedBookings],
+    () =>
+      incomingBookings
+        .filter((b) => b.status === 'completed')
+        .reduce((sum, b) => sum + b.totalAmount, 0),
+    [incomingBookings],
   );
 
-  // Subscribe to live tracking state for accepted/active jobs
   useEffect(() => {
     if (activeBookings.length === 0) return;
     const unsubs = activeBookings.map((b) =>
@@ -159,109 +257,279 @@ export function ProviderHubView({
     };
   }, [activeBookings]);
 
-  const selectedSubcategoryText =
-    localizedSubcategories[subcategoryIndex] ??
-    localizedSubcategories[0] ??
-    formConfig.subcategories[0] ??
-    'General';
+  const activeServiceCategoryObj = useMemo(
+    () =>
+      PROVIDER_SERVICE_CATEGORIES.find((c) => c.id === serviceCatId) ??
+      PROVIDER_SERVICE_CATEGORIES[0],
+    [serviceCatId],
+  );
 
-  const openAddForm = () => {
-    const defaultCat = categories[0]?.id ?? 'tractor';
-    const cfg = CATEGORY_FORM_CONFIGS[defaultCat] ?? CATEGORY_FORM_CONFIGS.tractor;
+  const openAddTractorForm = () => {
     setEditing(null);
-    setCategoryId(defaultCat);
-    setSubcategoryIndex(0);
-    setTitle(t.shortServiceNames[defaultCat] ?? '');
+    setFormMode('tractor');
+    setTitle('');
+    setBrand('');
+    setTractorCategory('45 HP Tractor');
+    setHorsepowerInput('45');
+    setSubcategory('Rotavating & Ploughing');
     setDescription('');
-    setPrice(1000);
-    setPriceUnit(cfg.defaultUnit);
-    setHubName(
-      LOCATION_HUBS.find((h) => h.district === profile?.district)?.name ?? LOCATION_HUBS[0].name,
-    );
     setEquipmentDetails('');
-    setImageKey(cfg.defaultImageKey);
+    setAdditionalCharges('');
+    setPriceUnit('hour');
+    setPrimaryPrice(1100);
+    setPricePerHour('1100');
+    setPricePerAcre('');
+    setPricePerDay('');
+    const defaultAddr = activeAddress ?? providerAddresses[0] ?? null;
+    setSelectedListingAddressId(defaultAddr?.id ?? '');
+    setHubName(
+      LOCATION_HUBS.find(
+        (h) => h.district === (defaultAddr?.district || profile?.providerDistrict || profile?.district),
+      )?.name ?? LOCATION_HUBS[0].name,
+    );
+    setCustomLat(defaultAddr ? defaultAddr.lat : null);
+    setCustomLng(defaultAddr ? defaultAddr.lng : null);
+    setImageKey('tractor_hero');
+    setPhotoUrls([]);
     setIsAvailable(true);
+    setIsDisabled(false);
     setFormError(null);
-    setShowForm(true);
   };
 
-  const openEditForm = (svc: ServiceListing) => {
-    const cfg = CATEGORY_FORM_CONFIGS[svc.categoryId] ?? CATEGORY_FORM_CONFIGS.tractor;
-    const locSubs = t.providerForm.localizedSubcategories[svc.categoryId] ?? cfg.subcategories;
-    const matchedIdx = Math.max(
-      0,
-      locSubs.findIndex((s) => s === svc.subcategory),
-      cfg.subcategories.findIndex((s) => s === svc.subcategory),
+  const openAddServiceForm = () => {
+    const firstCat = PROVIDER_SERVICE_CATEGORIES[0];
+    setEditing(null);
+    setFormMode('service');
+    setServiceCatId(firstCat.id);
+    setCustomCategoryName('');
+    setSubcategory(firstCat.subcategories[0]);
+    setTitle('');
+    setBrand('');
+    setHorsepowerInput('');
+    setTractorCategory('');
+    setDescription('');
+    setEquipmentDetails('');
+    setAdditionalCharges('');
+    setPriceUnit(firstCat.defaultUnit);
+    setPrimaryPrice(900);
+    setPricePerHour('');
+    setPricePerAcre(firstCat.defaultUnit === 'acre' ? '900' : '');
+    setPricePerDay('');
+    const defaultAddr = activeAddress ?? providerAddresses[0] ?? null;
+    setSelectedListingAddressId(defaultAddr?.id ?? '');
+    setHubName(
+      LOCATION_HUBS.find(
+        (h) => h.district === (defaultAddr?.district || profile?.providerDistrict || profile?.district),
+      )?.name ?? LOCATION_HUBS[0].name,
     );
+    setCustomLat(defaultAddr ? defaultAddr.lat : null);
+    setCustomLng(defaultAddr ? defaultAddr.lng : null);
+    setImageKey(firstCat.imageKey);
+    setPhotoUrls([]);
+    setIsAvailable(true);
+    setIsDisabled(false);
+    setFormError(null);
+  };
+
+  const openEditListing = (svc: ServiceListing) => {
+    const isTractor = svc.listingType === 'tractor' || svc.categoryId === 'tractor';
     setEditing(svc);
-    setCategoryId(svc.categoryId);
-    setSubcategoryIndex(matchedIdx);
+    setFormMode(isTractor ? 'tractor' : 'service');
+    if (!isTractor) {
+      const matchedOpt = PROVIDER_SERVICE_CATEGORIES.find((c) => c.id === svc.categoryId);
+      setServiceCatId(matchedOpt ? matchedOpt.id : 'other_service');
+      setCustomCategoryName(matchedOpt ? '' : svc.categoryName);
+    }
+    setSubcategory(svc.subcategory);
     setTitle(svc.title);
+    setBrand(svc.brand ?? '');
+    setTractorCategory(svc.tractorCategory || '45 HP Tractor');
+    setHorsepowerInput(svc.horsepower ? String(svc.horsepower) : '');
     setDescription(svc.description);
-    setPrice(svc.price);
+    setEquipmentDetails(svc.equipmentDetails);
+    setAdditionalCharges(svc.additionalCharges ?? '');
     setPriceUnit(svc.priceUnit);
+    setPrimaryPrice(svc.price);
+    setPricePerHour(svc.pricePerHour ? String(svc.pricePerHour) : '');
+    setPricePerAcre(svc.pricePerAcre ? String(svc.pricePerAcre) : '');
+    setPricePerDay(svc.pricePerDay ? String(svc.pricePerDay) : '');
+    setSelectedListingAddressId('');
     setHubName(
       LOCATION_HUBS.find((h) => h.district === svc.district)?.name ?? LOCATION_HUBS[0].name,
     );
-    setEquipmentDetails(svc.equipmentDetails);
+    setCustomLat(svc.lat);
+    setCustomLng(svc.lng);
     setImageKey(svc.imageKey);
+    setPhotoUrls(svc.photoUrls ?? []);
     setIsAvailable(svc.isAvailable);
+    setIsDisabled(Boolean(svc.isDisabled));
     setFormError(null);
-    setShowForm(true);
   };
 
-  const handleCategoryChange = (nextCatId: string) => {
-    setCategoryId(nextCatId);
-    const cfg = CATEGORY_FORM_CONFIGS[nextCatId] ?? CATEGORY_FORM_CONFIGS.tractor;
-    setSubcategoryIndex(0);
-    if (!editing) {
-      setTitle(t.shortServiceNames[nextCatId] ?? '');
-    }
-    setPriceUnit(cfg.defaultUnit);
-    setImageKey(cfg.defaultImageKey);
-  };
-
-  const handleSubmitService = async (e: React.FormEvent) => {
-    e.preventDefault();
-    setSaving(true);
+  const handlePhotoUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const files = Array.from(e.target.files ?? []);
+    if (files.length === 0) return;
+    setUploadingPhotos(true);
     setFormError(null);
     try {
-      const cat = categories.find((c) => c.id === categoryId);
-      const hub = LOCATION_HUBS.find((h) => h.name === hubName) ?? LOCATION_HUBS[0];
-      const canonicalSubcategory =
-        formConfig.subcategories[subcategoryIndex] ?? selectedSubcategoryText;
-      await onSaveService({
-        existing: editing,
-        categoryId,
-        categoryName: cat?.name ?? categoryId,
-        subcategory: canonicalSubcategory,
-        title: title.trim() || (t.shortServiceNames[categoryId] ?? 'Service'),
-        description,
-        price,
-        priceUnit,
-        location: hub.name,
-        district: hub.district,
-        lat: hub.lat,
-        lng: hub.lng,
-        equipmentDetails: equipmentDetails.trim(),
-        licenceInfo: editing?.licenceInfo ?? '',
-        imageKey,
-        isAvailable,
-      });
-      setShowForm(false);
+      const remaining = BLUEPRINT_LIMITS.PHOTO_ARRAY_MAX - photoUrls.length;
+      const toProcess = files.slice(0, Math.max(0, remaining));
+      const encoded = await Promise.all(toProcess.map((f) => compressImageToDataUrl(f)));
+      setPhotoUrls((prev) => [...prev, ...encoded].slice(0, BLUEPRINT_LIMITS.PHOTO_ARRAY_MAX));
     } catch (err) {
-      setFormError(err instanceof Error ? err.message : 'Unable to save service.');
+      setFormError(err instanceof Error ? err.message : 'Unable to process image.');
+    } finally {
+      setUploadingPhotos(false);
+      e.target.value = '';
+    }
+  };
+
+  const handleCaptureListingGps = () => {
+    if (!('geolocation' in navigator)) return;
+    navigator.geolocation.getCurrentPosition(
+      (pos) => {
+        setCustomLat(pos.coords.latitude);
+        setCustomLng(pos.coords.longitude);
+      },
+      () => {
+        // leave hub coords cleanly
+      },
+      { enableHighAccuracy: true, timeout: 5000 },
+    );
+  };
+
+  const handleSubmitForm = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!formMode) return;
+    setSaving(true);
+    setFormError(null);
+
+    try {
+      const chosenAddr = providerAddresses.find((a) => a.id === selectedListingAddressId) ?? null;
+      const hub =
+        (chosenAddr
+          ? LOCATION_HUBS.find((h) => h.district === chosenAddr.district)
+          : LOCATION_HUBS.find((h) => h.name === hubName)) ?? LOCATION_HUBS[0];
+
+      const hrNum = Math.max(0, Number(pricePerHour) || 0);
+      const acNum = Math.max(0, Number(pricePerAcre) || 0);
+      const dayNum = Math.max(0, Number(pricePerDay) || 0);
+
+      const resolvedPrimaryPrice =
+        priceUnit === 'hour' && hrNum > 0
+          ? hrNum
+          : priceUnit === 'acre' && acNum > 0
+            ? acNum
+            : priceUnit === 'day' && dayNum > 0
+              ? dayNum
+              : Math.max(1, Number(primaryPrice) || hrNum || acNum || dayNum || 500);
+
+      const resolvedLocation = chosenAddr
+        ? formatShortAddress(chosenAddr).slice(0, BLUEPRINT_LIMITS.LOCATION_MAX)
+        : hub.name;
+      const resolvedDistrict = chosenAddr ? chosenAddr.district : hub.district;
+      const resolvedLat = customLat ?? chosenAddr?.lat ?? hub.lat;
+      const resolvedLng = customLng ?? chosenAddr?.lng ?? hub.lng;
+
+      if (formMode === 'tractor') {
+        const resolvedTitle = (title.trim() || `${brand.trim()} Tractor`).trim();
+        if (resolvedTitle.length < 3) {
+          throw new Error('Listing title must be at least 3 characters.');
+        }
+        if (description.trim().length < 5) {
+          throw new Error('Description must be at least 5 characters.');
+        }
+        const hpNum = Math.max(0, Math.min(1000, Number(horsepowerInput) || 0));
+        await onSaveService({
+          existing: editing,
+          listingType: 'tractor',
+          categoryId: 'tractor',
+          categoryName: 'Tractor',
+          subcategory: subcategory.trim() || 'Farm Tractor Operations',
+          title: resolvedTitle,
+          brand: brand.trim(),
+          horsepower: hpNum,
+          tractorCategory: tractorCategory || 'Other Tractor',
+          description: description.trim(),
+          price: resolvedPrimaryPrice,
+          priceUnit,
+          pricePerHour: hrNum || (priceUnit === 'hour' ? resolvedPrimaryPrice : 0),
+          pricePerAcre: acNum || (priceUnit === 'acre' ? resolvedPrimaryPrice : 0),
+          pricePerDay: dayNum || (priceUnit === 'day' ? resolvedPrimaryPrice : 0),
+          additionalCharges: additionalCharges.trim(),
+          location: resolvedLocation,
+          district: resolvedDistrict,
+          lat: resolvedLat,
+          lng: resolvedLng,
+          coverageRadiusKm: 25,
+          equipmentDetails: equipmentDetails.trim(),
+          licenceInfo: editing?.licenceInfo ?? '',
+          imageKey,
+          photoUrls,
+          isAvailable,
+          isDisabled,
+        });
+      } else {
+        const catOpt = activeServiceCategoryObj;
+        const resolvedCatName =
+          serviceCatId === 'other_service' && customCategoryName.trim()
+            ? customCategoryName.trim()
+            : catOpt.name;
+        const resolvedTitle = (title.trim() || resolvedCatName).trim();
+        if (resolvedTitle.length < 3) {
+          throw new Error('Listing title must be at least 3 characters.');
+        }
+        if (description.trim().length < 5) {
+          throw new Error('Description must be at least 5 characters.');
+        }
+
+        await onSaveService({
+          existing: editing,
+          listingType: 'service',
+          categoryId: serviceCatId,
+          categoryName: resolvedCatName,
+          subcategory: subcategory.trim() || catOpt.subcategories[0] || resolvedCatName,
+          title: resolvedTitle,
+          description: description.trim(),
+          price: resolvedPrimaryPrice,
+          priceUnit,
+          pricePerHour: hrNum || (priceUnit === 'hour' ? resolvedPrimaryPrice : 0),
+          pricePerAcre: acNum || (priceUnit === 'acre' ? resolvedPrimaryPrice : 0),
+          pricePerDay: dayNum || (priceUnit === 'day' ? resolvedPrimaryPrice : 0),
+          additionalCharges: additionalCharges.trim(),
+          location: resolvedLocation,
+          district: resolvedDistrict,
+          lat: resolvedLat,
+          lng: resolvedLng,
+          coverageRadiusKm: 25,
+          equipmentDetails: equipmentDetails.trim(),
+          licenceInfo: editing?.licenceInfo ?? '',
+          imageKey,
+          photoUrls,
+          isAvailable,
+          isDisabled,
+        });
+      }
+
+      setFormMode(null);
+      setEditing(null);
+    } catch (err) {
+      setFormError(err instanceof Error ? err.message : 'Unable to save listing.');
     } finally {
       setSaving(false);
     }
   };
 
-  const handleBookingAction = async (b: Booking, nextStatus: BookingStatus) => {
+  const handleBookingAction = async (
+    b: Booking,
+    nextStatus: BookingStatus,
+    reason?: string,
+  ) => {
     setBusyBookingId(b.id);
     setBookingActionBanner(null);
     setBookingActionError(null);
     try {
-      await onUpdateBookingStatus(b, nextStatus);
+      await onUpdateBookingStatus(b, nextStatus, reason);
       const labelMap: Record<BookingStatus, string> = {
         pending: t.bookingsView.statusPending,
         accepted: t.providerView.acceptedMsg,
@@ -271,9 +539,7 @@ export function ProviderHubView({
         cancelled: t.bookingsView.statusCancelled,
       };
       setBookingActionBanner(labelMap[nextStatus]);
-      if (nextStatus === 'completed' || nextStatus === 'rejected') {
-        setBookingFilter('completed');
-      }
+      setBookingStatusFilter(nextStatus as BookingStatusFilter);
     } catch (err) {
       setBookingActionError(err instanceof Error ? err.message : 'Unable to update booking status.');
     } finally {
@@ -281,29 +547,32 @@ export function ProviderHubView({
     }
   };
 
-  const getInitialCoordsForBooking = (b: Booking) => {
+  const getCoordsForBooking = (b: Booking) => {
     const matchedSvc = myServices.find((s) => s.id === b.serviceId);
-    const providerHub = getHubCoordsForLocation(profile?.district || profile?.location);
-    const farmerCoords = getHubCoordsForLocation(b.serviceLocation);
+    const providerHub = getHubCoordsForLocation(
+      profile?.providerDistrict || profile?.district || profile?.location,
+    );
+    const farmerHub = getHubCoordsForLocation(b.serviceLocation);
+    const farmLat = Number.isFinite(b.farmerLat) ? (b.farmerLat as number) : farmerHub.lat;
+    const farmLng = Number.isFinite(b.farmerLng) ? (b.farmerLng as number) : farmerHub.lng;
     const baseProviderLat = matchedSvc?.lat ?? providerHub.lat;
     const baseProviderLng = matchedSvc?.lng ?? providerHub.lng;
     const existing = trackingByBooking[b.id];
-    // Offset slightly if identical so a distinct route renders smoothly
     const sameSpot =
-      Math.abs(baseProviderLat - farmerCoords.lat) < 0.002 &&
-      Math.abs(baseProviderLng - farmerCoords.lng) < 0.002;
+      Math.abs(baseProviderLat - farmLat) < 0.002 &&
+      Math.abs(baseProviderLng - farmLng) < 0.002;
     return {
       providerLat: existing?.providerLat ?? (sameSpot ? baseProviderLat + 0.035 : baseProviderLat),
       providerLng: existing?.providerLng ?? (sameSpot ? baseProviderLng + 0.035 : baseProviderLng),
-      farmerLat: existing?.farmerLat ?? farmerCoords.lat,
-      farmerLng: existing?.farmerLng ?? farmerCoords.lng,
+      farmerLat: existing?.farmerLat ?? farmLat,
+      farmerLng: existing?.farmerLng ?? farmLng,
     };
   };
 
   const handleShareLiveGps = async (b: Booking) => {
     setBusyTrackingId(b.id);
     setBookingActionError(null);
-    const fallback = getInitialCoordsForBooking(b);
+    const fallback = getCoordsForBooking(b);
 
     const writeCoords = async (lat: number, lng: number) => {
       try {
@@ -326,12 +595,8 @@ export function ProviderHubView({
 
     if ('geolocation' in navigator) {
       navigator.geolocation.getCurrentPosition(
-        (pos) => {
-          void writeCoords(pos.coords.latitude, pos.coords.longitude);
-        },
-        () => {
-          void writeCoords(fallback.providerLat, fallback.providerLng);
-        },
+        (pos) => void writeCoords(pos.coords.latitude, pos.coords.longitude),
+        () => void writeCoords(fallback.providerLat, fallback.providerLng),
         { enableHighAccuracy: true, timeout: 4000, maximumAge: 10000 },
       );
     } else {
@@ -339,35 +604,11 @@ export function ProviderHubView({
     }
   };
 
-  const handleMoveCloserDemo = async (b: Booking) => {
-    setBusyTrackingId(b.id);
-    setBookingActionError(null);
-    try {
-      const coords = getInitialCoordsForBooking(b);
-      const nextLat = coords.providerLat + (coords.farmerLat - coords.providerLat) * 0.35;
-      const nextLng = coords.providerLng + (coords.farmerLng - coords.providerLng) * 0.35;
-      await upsertProviderTracking({
-        booking: b,
-        providerLat: nextLat,
-        providerLng: nextLng,
-        farmerLat: coords.farmerLat,
-        farmerLng: coords.farmerLng,
-        sharingActive: true,
-        statusNote: t.mapTracking.movedCloserNote,
-      });
-      setBookingActionBanner(`${t.mapTracking.movedCloserNote} (${b.serviceTitle})`);
-    } catch (err) {
-      setBookingActionError(err instanceof Error ? err.message : 'Unable to update location.');
-    } finally {
-      setBusyTrackingId(null);
-    }
-  };
-
   const handleStopSharing = async (b: Booking) => {
     setBusyTrackingId(b.id);
     setBookingActionError(null);
     try {
-      const coords = getInitialCoordsForBooking(b);
+      const coords = getCoordsForBooking(b);
       await upsertProviderTracking({
         booking: b,
         providerLat: coords.providerLat,
@@ -384,415 +625,732 @@ export function ProviderHubView({
     }
   };
 
-  const getLocalizedBookingStatus = (status: BookingStatus) => {
-    switch (status) {
-      case 'pending':
-        return t.bookingsView.statusPending;
-      case 'accepted':
-        return t.bookingsView.statusAccepted;
-      case 'active':
-        return t.bookingsView.statusActive;
-      case 'completed':
-        return t.bookingsView.statusCompleted;
-      case 'rejected':
-        return t.bookingsView.statusRejected;
-      case 'cancelled':
-        return t.bookingsView.statusCancelled;
+  const handleListingToggleAvailable = async (svc: ServiceListing) => {
+    setBusyServiceId(svc.id);
+    setBookingActionError(null);
+    try {
+      await onToggleAvailability(svc);
+    } catch (err) {
+      setBookingActionError(err instanceof Error ? err.message : 'Unable to update availability.');
+    } finally {
+      setBusyServiceId(null);
     }
   };
 
-  return (
-    <div className="max-w-[1280px] mx-auto px-4 sm:px-6 py-8 space-y-8">
-      {/* Clean Provider Header */}
-      <div className="bg-white border border-[#E2E8E4] rounded-xl p-6 flex flex-col lg:flex-row lg:items-center justify-between gap-6">
+  const handleListingToggleDisabled = async (svc: ServiceListing) => {
+    setBusyServiceId(svc.id);
+    setBookingActionError(null);
+    try {
+      await onToggleDisabled(svc);
+    } catch (err) {
+      setBookingActionError(err instanceof Error ? err.message : 'Unable to update listing status.');
+    } finally {
+      setBusyServiceId(null);
+    }
+  };
+
+  const handleListingDelete = async (svc: ServiceListing) => {
+    setBusyServiceId(svc.id);
+    setBookingActionError(null);
+    try {
+      await onDeleteService(svc);
+    } catch (err) {
+      setBookingActionError(err instanceof Error ? err.message : 'Unable to delete listing.');
+    } finally {
+      setBusyServiceId(null);
+    }
+  };
+
+  const statusFilterTabs: { key: BookingStatusFilter; label: string }[] = [
+    { key: 'pending', label: xt.tabNewRequests },
+    { key: 'accepted', label: xt.tabAccepted },
+    { key: 'active', label: xt.tabActive },
+    { key: 'completed', label: xt.tabCompleted },
+    { key: 'rejected', label: xt.tabRejected },
+    { key: 'cancelled', label: xt.tabCancelled },
+  ];
+
+  const renderListingCard = (svc: ServiceListing) => {
+    const unitLabel = t.priceUnits[svc.priceUnit] ?? svc.priceUnit;
+    const isBusySvc = busyServiceId === svc.id;
+    return (
+      <div
+        key={svc.id}
+        className={`bg-white border rounded-xl overflow-hidden flex flex-col justify-between ${
+          svc.isDisabled ? 'border-amber-300 opacity-85' : 'border-[#E2E8E4]'
+        }`}
+      >
         <div>
-          <div className="text-xs font-semibold text-emerald-800">
-            {profile
-              ? `${t.marketplace.welcomeBack}, ${profile.displayName} · ${t.providerView.hubLabel}`
-              : t.providerView.hubLabel}
+          <div className="aspect-[16/10] bg-slate-100 relative">
+            <ServiceImage
+              imageKey={svc.imageKey}
+              photoUrls={svc.photoUrls}
+              title={svc.title}
+              categoryName={svc.categoryName}
+              categoryId={svc.categoryId}
+            />
+            {svc.isDisabled && (
+              <span className="absolute top-2.5 left-2.5 px-2.5 py-1 bg-amber-100 border border-amber-300 text-amber-950 rounded-md text-[11px] font-bold">
+                {xt.disabledBadge}
+              </span>
+            )}
+            {svc.horsepower ? (
+              <span className="absolute top-2.5 right-2.5 px-2.5 py-1 bg-emerald-700 text-white rounded-md text-[11px] font-bold font-mono-num">
+                {svc.horsepower} {xt.hpUnit}
+              </span>
+            ) : null}
           </div>
-          <h1 className="text-2xl font-bold text-[#111C16] mt-1">
-            {profile?.businessName || profile?.displayName || t.providerView.hubLabel}
-          </h1>
-          <p className="text-sm text-[#4A5951] mt-1">
-            {t.providerView.subtitle}
-          </p>
+
+          <div className="p-4 space-y-1.5">
+            <div className="text-xs text-[#4A5951]">
+              {svc.tractorCategory || svc.categoryName} · {svc.location}, {svc.district}
+            </div>
+            <h3 className="text-base font-bold text-[#111C16]">{svc.title}</h3>
+            {svc.brand && <div className="text-xs font-medium text-emerald-800">{svc.brand}</div>}
+            <div className="font-mono-num text-sm font-bold text-[#111C16]">
+              ₹{svc.price.toLocaleString('en-IN')} / {unitLabel}
+            </div>
+            <div className="flex flex-wrap gap-1.5 text-[11px] font-mono-num text-[#4A5951]">
+              {svc.pricePerHour ? <span>₹{svc.pricePerHour}/hr</span> : null}
+              {svc.pricePerAcre ? <span>₹{svc.pricePerAcre}/acre</span> : null}
+              {svc.pricePerDay ? <span>₹{svc.pricePerDay}/day</span> : null}
+            </div>
+            {svc.equipmentDetails && (
+              <p className="text-xs text-[#4A5951] line-clamp-2">{svc.equipmentDetails}</p>
+            )}
+          </div>
         </div>
 
-        <div className="flex flex-wrap items-center gap-3 shrink-0">
-          <label className="flex items-center gap-2 bg-[#F7F9F7] border border-[#E2E8E4] rounded-lg px-3 py-2 text-sm">
-            <Globe className="w-4 h-4 text-emerald-700 shrink-0" />
-            <select
-              aria-label="Select provider dashboard language"
-              value={language}
-              onChange={(e) => onChangeLanguage(e.target.value as PreferredLanguage)}
-              className="bg-transparent text-[#111C16] font-medium focus:outline-none cursor-pointer"
+        <div className="px-4 py-3 border-t border-[#E2E8E4] flex flex-wrap items-center justify-between gap-2">
+          <div className="flex items-center gap-1.5">
+            <button
+              type="button"
+              disabled={isBusySvc}
+              onClick={() => void handleListingToggleAvailable(svc)}
+              className={`px-2.5 py-1.5 text-xs font-medium rounded-lg border cursor-pointer disabled:opacity-50 ${
+                svc.isAvailable
+                  ? 'border-emerald-700/30 bg-emerald-50 text-emerald-900'
+                  : 'border-[#E2E8E4] bg-slate-50 text-[#4A5951]'
+              }`}
             >
-              {(Object.keys(LANGUAGE_LABELS) as PreferredLanguage[]).map((langKey) => (
-                <option key={langKey} value={langKey}>
-                  {LANGUAGE_LABELS[langKey]}
-                </option>
-              ))}
-            </select>
-          </label>
+              {svc.isAvailable ? t.providerView.availableStatus : t.providerView.busyStatus}
+            </button>
+
+            <button
+              type="button"
+              disabled={isBusySvc}
+              onClick={() => void handleListingToggleDisabled(svc)}
+              className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium border border-[#E2E8E4] rounded-lg text-[#4A5951] hover:text-[#111C16] cursor-pointer disabled:opacity-50"
+            >
+              {svc.isDisabled ? (
+                <>
+                  <PlayCircle className="w-3.5 h-3.5 text-emerald-700" />
+                  <span>{xt.enableListingBtn}</span>
+                </>
+              ) : (
+                <>
+                  <PauseCircle className="w-3.5 h-3.5 text-amber-700" />
+                  <span>{xt.disableListingBtn}</span>
+                </>
+              )}
+            </button>
+          </div>
+
+          <div className="flex items-center gap-1.5">
+            <button
+              type="button"
+              disabled={isBusySvc}
+              onClick={() => openEditListing(svc)}
+              aria-label="Edit listing"
+              className="p-2 text-[#4A5951] hover:text-[#111C16] border border-[#E2E8E4] rounded-lg cursor-pointer disabled:opacity-50"
+            >
+              <Edit3 className="w-3.5 h-3.5" />
+            </button>
+            <button
+              type="button"
+              disabled={isBusySvc}
+              onClick={() => void handleListingDelete(svc)}
+              aria-label="Delete listing"
+              className="p-2 text-red-700 hover:bg-red-50 border border-[#E2E8E4] rounded-lg cursor-pointer disabled:opacity-50"
+            >
+              <Trash2 className="w-3.5 h-3.5" />
+            </button>
+          </div>
+        </div>
+      </div>
+    );
+  };
+
+  return (
+    <div className="max-w-[1280px] mx-auto px-4 sm:px-6 py-8 space-y-6">
+      {/* Provider Header — STRICTLY uses Provider Name / Business Name (Module 2) */}
+      <div className="bg-white border border-[#E2E8E4] rounded-xl p-6 space-y-4">
+        <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-6">
+          <div>
+            <div className="text-xs font-semibold text-emerald-800">
+              {t.marketplace.welcomeBack}, {providerDisplay} · {t.providerView.hubLabel}
+            </div>
+            <h1 className="text-2xl font-bold text-[#111C16] mt-1">{providerHeading}</h1>
+            <p className="text-sm text-[#4A5951] mt-1">{t.providerView.subtitle}</p>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2.5 shrink-0">
+            <label className="flex items-center gap-2 bg-[#F7F9F7] border border-[#E2E8E4] rounded-lg px-3 py-2 text-sm">
+              <Globe className="w-4 h-4 text-emerald-700 shrink-0" />
+              <select
+                aria-label="Select provider dashboard language"
+                value={language}
+                onChange={(e) => onChangeLanguage(e.target.value as PreferredLanguage)}
+                className="bg-transparent text-[#111C16] font-medium focus:outline-none cursor-pointer"
+              >
+                {(Object.keys(LANGUAGE_LABELS) as PreferredLanguage[]).map((langKey) => (
+                  <option key={langKey} value={langKey}>
+                    {LANGUAGE_LABELS[langKey]}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <button
+              type="button"
+              onClick={onOpenProfileModal}
+              className="px-4 py-2 text-sm font-medium bg-white border border-[#E2E8E4] text-[#111C16] rounded-lg hover:bg-slate-50 cursor-pointer"
+            >
+              {t.providerView.editProfile}
+            </button>
+            <button
+              type="button"
+              onClick={openAddTractorForm}
+              className="inline-flex items-center gap-1.5 px-4 py-2 text-sm font-medium bg-emerald-700 text-white rounded-lg hover:bg-emerald-800 cursor-pointer"
+            >
+              <Plus className="w-4 h-4" />
+              <span>{xt.addTractorBtn}</span>
+            </button>
+            <button
+              type="button"
+              onClick={openAddServiceForm}
+              className="inline-flex items-center gap-1.5 px-4 py-2 text-sm font-medium bg-[#111C16] text-white rounded-lg hover:bg-slate-800 cursor-pointer"
+            >
+              <Plus className="w-4 h-4" />
+              <span>{xt.addNewServiceBtn}</span>
+            </button>
+          </div>
+        </div>
+
+        {/* Zepto-style Service Base Address Bar */}
+        <div className="bg-[#F7F9F7] border border-[#E2E8E4] rounded-xl p-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div className="flex items-start gap-2.5">
+            <MapPin className="w-4 h-4 text-emerald-700 mt-0.5 shrink-0" />
+            <div>
+              <div className="text-xs font-bold text-[#111C16]">
+                {activeAddress
+                  ? `${xt.addressBookTitleProvider}: ${activeAddress.label}`
+                  : xt.addressBookTitleProvider}
+              </div>
+              <p className="text-xs text-[#4A5951] mt-0.5">
+                {activeAddress
+                  ? formatSavedAddress(activeAddress)
+                  : profile?.location
+                    ? `${profile.location}, ${profile.district}`
+                    : xt.noAddressesSaved}
+              </p>
+            </div>
+          </div>
+
           <button
             type="button"
-            onClick={onOpenProfileModal}
-            className="px-4 py-2 text-sm font-medium bg-white border border-[#E2E8E4] text-[#111C16] rounded-lg hover:bg-slate-50 cursor-pointer"
+            onClick={() => onOpenAddressBook('list')}
+            className="px-3.5 py-2 text-xs font-semibold bg-white border border-emerald-700/30 text-emerald-900 rounded-lg hover:bg-emerald-50 whitespace-nowrap shrink-0 cursor-pointer"
           >
-            {t.providerView.editProfile}
-          </button>
-          <button
-            type="button"
-            onClick={openAddForm}
-            className="inline-flex items-center gap-2 px-4 py-2 text-sm font-medium bg-emerald-700 text-white rounded-lg hover:bg-emerald-800 cursor-pointer"
-          >
-            <Plus className="w-4 h-4" />
-            <span>{t.providerView.addService}</span>
+            {xt.changeAddressBtn}
           </button>
         </div>
       </div>
 
+      {/* Showcase Demo Prompt when provider dashboard is empty */}
+      {myServices.length === 0 && incomingBookings.length === 0 && onLoadDemoData && (
+        <div className="bg-emerald-50 border border-emerald-700/30 rounded-xl p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div>
+            <div className="text-sm font-bold text-emerald-950">{xt.quickDemoTitle}</div>
+            <p className="text-xs text-emerald-900 mt-0.5">{xt.quickDemoHint}</p>
+          </div>
+          <button
+            type="button"
+            disabled={loadingDemo}
+            onClick={() => void handleTriggerDemoData()}
+            className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold bg-emerald-700 text-white rounded-lg hover:bg-emerald-800 disabled:opacity-50 shrink-0 cursor-pointer"
+          >
+            <Tractor className="w-3.5 h-3.5" />
+            <span>{loadingDemo ? xt.loadingDemoData : xt.loadDemoDataBtn}</span>
+          </button>
+        </div>
+      )}
+
       {/* KPI Strip */}
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
         <div className="bg-white border border-[#E2E8E4] rounded-xl p-5">
-          <div className="text-xs text-[#4A5951]">{t.providerView.activeListings}</div>
+          <div className="text-xs text-[#4A5951]">{xt.myEquipmentTab}</div>
           <div className="font-mono-num text-2xl font-bold text-[#111C16] mt-1">
-            {myServices.length}
+            {myEquipment.length}
+          </div>
+        </div>
+        <div className="bg-white border border-[#E2E8E4] rounded-xl p-5">
+          <div className="text-xs text-[#4A5951]">{xt.myServicesTab}</div>
+          <div className="font-mono-num text-2xl font-bold text-[#111C16] mt-1">
+            {myAgriServices.length}
           </div>
         </div>
         <div className="bg-white border border-[#E2E8E4] rounded-xl p-5">
           <div className="text-xs text-[#4A5951]">{t.providerView.pendingRequests}</div>
           <div className="font-mono-num text-2xl font-bold text-amber-700 mt-1">
-            {pendingBookings.length}
-          </div>
-        </div>
-        <div className="bg-white border border-[#E2E8E4] rounded-xl p-5">
-          <div className="text-xs text-[#4A5951]">{t.providerView.upcomingJobs}</div>
-          <div className="font-mono-num text-2xl font-bold text-emerald-700 mt-1">
-            {activeBookings.length}
+            {bookingCounts.pending}
           </div>
         </div>
         <div className="bg-white border border-[#E2E8E4] rounded-xl p-5">
           <div className="text-xs text-[#4A5951]">{t.providerView.completedEarnings}</div>
-          <div className="font-mono-num text-2xl font-bold text-[#111C16] mt-1">
+          <div className="font-mono-num text-2xl font-bold text-emerald-700 mt-1">
             ₹{totalEarnings.toLocaleString('en-IN')}
           </div>
         </div>
       </div>
 
-      {/* Incoming Booking Requests & Active Jobs */}
-      <section className="space-y-4">
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-          <h2 className="text-lg font-semibold text-[#111C16]">
-            {t.providerView.requestsTitle} ({incomingBookings.length})
-          </h2>
-          <div className="flex items-center gap-1 p-1 bg-white border border-[#E2E8E4] rounded-lg self-start">
-            <button
-              type="button"
-              onClick={() => setBookingFilter('open')}
-              className={`px-3.5 py-1.5 text-xs font-medium rounded-md cursor-pointer ${
-                bookingFilter === 'open'
-                  ? 'bg-emerald-700 text-white'
-                  : 'text-[#4A5951] hover:text-[#111C16]'
-              }`}
-            >
-              {t.providerView.activeTab} ({openTabBookings.length})
-            </button>
-            <button
-              type="button"
-              onClick={() => setBookingFilter('completed')}
-              className={`px-3.5 py-1.5 text-xs font-medium rounded-md cursor-pointer ${
-                bookingFilter === 'completed'
-                  ? 'bg-emerald-700 text-white'
-                  : 'text-[#4A5951] hover:text-[#111C16]'
-              }`}
-            >
-              {t.providerView.completedTab} ({historyTabBookings.length})
-            </button>
-          </div>
-        </div>
+      {/* Main Provider Section Tabs */}
+      <div className="flex flex-wrap items-center gap-2 border-b border-[#E2E8E4] pb-3">
+        <button
+          type="button"
+          onClick={() => setActiveTab('requests')}
+          className={`px-4 py-2 text-sm font-semibold rounded-lg cursor-pointer ${
+            activeTab === 'requests'
+              ? 'bg-emerald-700 text-white'
+              : 'bg-white border border-[#E2E8E4] text-[#4A5951] hover:text-[#111C16]'
+          }`}
+        >
+          {xt.requestsTab} ({bookingCounts.pending} {xt.tabNewRequests})
+        </button>
+        <button
+          type="button"
+          onClick={() => setActiveTab('equipment')}
+          className={`inline-flex items-center gap-1.5 px-4 py-2 text-sm font-semibold rounded-lg cursor-pointer ${
+            activeTab === 'equipment'
+              ? 'bg-emerald-700 text-white'
+              : 'bg-white border border-[#E2E8E4] text-[#4A5951] hover:text-[#111C16]'
+          }`}
+        >
+          <Tractor className="w-4 h-4" />
+          <span>
+            {xt.myEquipmentTab} ({myEquipment.length})
+          </span>
+        </button>
+        <button
+          type="button"
+          onClick={() => setActiveTab('services')}
+          className={`inline-flex items-center gap-1.5 px-4 py-2 text-sm font-semibold rounded-lg cursor-pointer ${
+            activeTab === 'services'
+              ? 'bg-emerald-700 text-white'
+              : 'bg-white border border-[#E2E8E4] text-[#4A5951] hover:text-[#111C16]'
+          }`}
+        >
+          <Wrench className="w-4 h-4" />
+          <span>
+            {xt.myServicesTab} ({myAgriServices.length})
+          </span>
+        </button>
+      </div>
 
-        {bookingActionBanner && (
-          <div className="p-3 bg-emerald-50 border border-emerald-700/30 rounded-xl text-xs font-medium text-emerald-900">
-            {bookingActionBanner}
+      {/* TAB 1: BOOKING MANAGEMENT (Modules 7 & 8) */}
+      {activeTab === 'requests' && (
+        <section className="space-y-4">
+          <div className="flex flex-wrap items-center gap-1.5">
+            {statusFilterTabs.map((st) => (
+              <button
+                key={st.key}
+                type="button"
+                onClick={() => setBookingStatusFilter(st.key)}
+                className={`px-3.5 py-2 text-xs font-semibold rounded-lg border cursor-pointer ${
+                  bookingStatusFilter === st.key
+                    ? 'bg-emerald-700 text-white border-emerald-700'
+                    : 'bg-white text-[#4A5951] border-[#E2E8E4] hover:text-[#111C16]'
+                }`}
+              >
+                {st.label} ({bookingCounts[st.key]})
+              </button>
+            ))}
           </div>
-        )}
-        {bookingActionError && (
-          <div className="p-3 bg-red-50 border border-red-200 rounded-xl text-xs font-medium text-red-800">
-            {bookingActionError}
-          </div>
-        )}
 
-        {(bookingFilter === 'open' ? openTabBookings : historyTabBookings).length === 0 ? (
-          <div className="bg-white border border-[#E2E8E4] rounded-xl p-8 text-center text-sm text-[#4A5951]">
-            {bookingFilter === 'open'
-              ? t.providerView.noActiveRequests
-              : t.providerView.noCompletedJobs}
-          </div>
-        ) : (
-          <div className="space-y-3">
-            {(bookingFilter === 'open' ? openTabBookings : historyTabBookings).map((b) => {
-              const unitLabel = t.priceUnits[b.priceUnit as keyof typeof t.priceUnits] ?? b.priceUnit;
-              const liveTrack = trackingByBooking[b.id];
-              const isSharing = Boolean(liveTrack?.sharingActive);
-              const showLocationTools = b.status === 'accepted' || b.status === 'active';
+          {bookingActionBanner && (
+            <div className="p-3 bg-emerald-50 border border-emerald-700/30 rounded-xl text-xs font-medium text-emerald-900">
+              {bookingActionBanner}
+            </div>
+          )}
+          {bookingActionError && (
+            <div className="p-3 bg-red-50 border border-red-200 rounded-xl text-xs font-medium text-red-800">
+              {bookingActionError}
+            </div>
+          )}
 
-              return (
-                <div
-                  key={b.id}
-                  className="bg-white border border-[#E2E8E4] rounded-xl p-5 space-y-4"
-                >
-                  <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
-                    <div className="space-y-1.5">
-                      <div className="flex flex-wrap items-center gap-2 text-xs">
-                        <span className="font-semibold text-emerald-800">
-                          {getLocalizedBookingStatus(b.status)}
-                        </span>
-                        <span aria-hidden="true">·</span>
-                        <span className="text-[#4A5951]">{b.categoryName}</span>
-                      </div>
-                      <h3 className="text-base font-semibold text-[#111C16]">{b.serviceTitle}</h3>
-                      <div className="text-xs text-[#4A5951] flex flex-wrap gap-x-4 gap-y-1">
-                        <span>
-                          {t.providerView.farmerLabel}:{' '}
-                          <strong className="text-[#111C16]">{b.farmerName}</strong> ({b.farmerPhone})
-                        </span>
-                        <span>
-                          {t.providerView.dateLabel}:{' '}
-                          <strong className="font-mono-num text-[#111C16]">{b.scheduledDate}</strong> ({b.scheduledTime})
-                        </span>
-                        <span>
-                          {t.providerView.locationLabel}: {b.serviceLocation}
-                        </span>
-                      </div>
-                      {b.notes && (
-                        <p className="text-xs text-[#4A5951] italic">
-                          {t.providerView.noteLabel}: {b.notes}
-                        </p>
-                      )}
-                    </div>
+          {filteredBookings.length === 0 ? (
+            <div className="bg-white border border-[#E2E8E4] rounded-xl p-10 text-center text-sm text-[#4A5951]">
+              {bookingStatusFilter === 'pending'
+                ? t.providerView.noActiveRequests
+                : t.providerView.noCompletedJobs}
+            </div>
+          ) : (
+            <div className="space-y-4">
+              {filteredBookings.map((b) => {
+                const unitLabel =
+                  t.priceUnits[b.priceUnit as keyof typeof t.priceUnits] ?? b.priceUnit;
+                const liveTrack = trackingByBooking[b.id];
+                const isSharing = Boolean(liveTrack?.sharingActive);
+                const coords = getCoordsForBooking(b);
+                const isMapExpanded = expandedFarmMapIds[b.id] ?? (b.status === 'pending' || b.status === 'accepted');
 
-                    <div className="flex flex-wrap items-center gap-4 shrink-0">
-                      <div className="text-left lg:text-right">
-                        <div className="font-mono-num text-base font-bold text-[#111C16]">
-                          ₹{b.totalAmount.toLocaleString('en-IN')}
+                return (
+                  <div
+                    key={b.id}
+                    className="bg-white border border-[#E2E8E4] rounded-xl p-5 space-y-4"
+                  >
+                    <div className="flex flex-col lg:flex-row lg:items-start justify-between gap-4">
+                      <div className="space-y-1.5">
+                        <div className="flex flex-wrap items-center gap-2 text-xs">
+                          <span className="font-semibold text-emerald-800 uppercase">
+                            {b.status}
+                          </span>
+                          <span>·</span>
+                          <span className="text-[#4A5951]">{b.categoryName}</span>
+                          <span>·</span>
+                          <span className="font-mono-num text-[#4A5951]">
+                            {xt.bookingIdLabel}: {b.id}
+                          </span>
                         </div>
-                        <div className="text-xs text-[#4A5951] tabular-nums">
-                          {b.quantity} {unitLabel} ·{' '}
-                          {b.paymentStatus === 'paid_test'
-                            ? t.providerView.prepaidLabel
-                            : b.paymentStatus === 'refunded'
-                              ? t.bookingsView.refundedLabel
-                              : t.bookingsView.payOnSpotLabel}
+                        <h3 className="text-base font-bold text-[#111C16]">{b.serviceTitle}</h3>
+                        {b.equipmentDetails && (
+                          <p className="text-xs text-[#4A5951]">{b.equipmentDetails}</p>
+                        )}
+                        <div className="text-xs text-[#4A5951] flex flex-wrap gap-x-4 gap-y-1.5 pt-1">
+                          <span className="inline-flex items-center gap-1.5">
+                            {t.providerView.farmerLabel}:{' '}
+                            <strong className="text-[#111C16]">{b.farmerName}</strong>
+                            {b.farmerPhone && b.farmerPhone !== 'Not provided' && (
+                              <a
+                                href={`tel:${b.farmerPhone.replace(/\s+/g, '')}`}
+                                className="inline-flex items-center gap-1 text-emerald-800 font-semibold hover:underline"
+                              >
+                                <Phone className="w-3 h-3" />
+                                <span className="font-mono-num">{b.farmerPhone}</span>
+                              </a>
+                            )}
+                          </span>
+                          <span>
+                            {t.providerView.dateLabel}:{' '}
+                            <strong className="font-mono-num text-[#111C16]">
+                              {b.scheduledDate}
+                            </strong>{' '}
+                            ({b.scheduledTime})
+                          </span>
+                          <span className="inline-flex items-center gap-1">
+                            <MapPin className="w-3.5 h-3.5 text-emerald-700" />
+                            <span>{b.serviceLocation}</span>
+                            <span className="font-mono-num text-[#111C16]">
+                              ({coords.farmerLat.toFixed(4)}, {coords.farmerLng.toFixed(4)})
+                            </span>
+                          </span>
                         </div>
+                        {b.notes && (
+                          <p className="text-xs text-[#4A5951] italic">
+                            {t.providerView.noteLabel}: {b.notes}
+                          </p>
+                        )}
+                        {b.rejectionReason && (
+                          <p className="text-xs font-medium text-red-700">
+                            {xt.rejectedReasonPrefix}: {b.rejectionReason}
+                          </p>
+                        )}
                       </div>
 
-                      {b.status === 'pending' && (
-                        <div className="flex items-center gap-2">
+                      <div className="flex flex-wrap items-center gap-3 shrink-0">
+                        <div className="text-left lg:text-right">
+                          <div className="font-mono-num text-base font-bold text-[#111C16]">
+                            ₹{b.totalAmount.toLocaleString('en-IN')}
+                          </div>
+                          <div className="text-xs text-[#4A5951] tabular-nums">
+                            {b.quantity} {unitLabel} ·{' '}
+                            {b.paymentStatus === 'paid_test'
+                              ? t.providerView.prepaidLabel
+                              : b.paymentStatus === 'refunded'
+                                ? t.bookingsView.refundedLabel
+                                : t.bookingsView.payOnSpotLabel}
+                          </div>
+                        </div>
+
+                        {b.status === 'pending' && (
+                          <div className="flex items-center gap-2">
+                            <button
+                              type="button"
+                              disabled={busyBookingId === b.id}
+                              onClick={() => {
+                                setRejectTarget(b);
+                                setRejectReason('');
+                              }}
+                              className="px-3.5 py-2 text-xs font-medium border border-[#E2E8E4] text-red-700 rounded-lg hover:bg-red-50 cursor-pointer"
+                            >
+                              {t.providerView.reject}
+                            </button>
+                            <button
+                              type="button"
+                              disabled={busyBookingId === b.id}
+                              onClick={() => handleBookingAction(b, 'accepted')}
+                              className="px-3.5 py-2 text-xs font-semibold bg-emerald-700 text-white rounded-lg hover:bg-emerald-800 cursor-pointer"
+                            >
+                              {t.providerView.accept}
+                            </button>
+                          </div>
+                        )}
+
+                        {b.status === 'accepted' && (
                           <button
                             type="button"
                             disabled={busyBookingId === b.id}
-                            onClick={() => handleBookingAction(b, 'rejected')}
-                            className="px-3.5 py-2 text-xs font-medium border border-[#E2E8E4] text-red-700 rounded-lg hover:bg-red-50 cursor-pointer"
+                            onClick={() => handleBookingAction(b, 'active')}
+                            className="px-3.5 py-2 text-xs font-semibold bg-emerald-700 text-white rounded-lg hover:bg-emerald-800 cursor-pointer"
                           >
-                            {t.providerView.reject}
+                            {t.providerView.startService}
                           </button>
+                        )}
+
+                        {(b.status === 'accepted' || b.status === 'active') && (
                           <button
                             type="button"
                             disabled={busyBookingId === b.id}
-                            onClick={() => handleBookingAction(b, 'accepted')}
-                            className="px-3.5 py-2 text-xs font-medium bg-emerald-700 text-white rounded-lg hover:bg-emerald-800 cursor-pointer"
+                            onClick={() => handleBookingAction(b, 'completed')}
+                            className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold bg-[#111C16] text-white rounded-lg hover:bg-slate-800 cursor-pointer"
                           >
-                            {t.providerView.accept}
-                          </button>
-                        </div>
-                      )}
-
-                      {b.status === 'accepted' && (
-                        <button
-                          type="button"
-                          disabled={busyBookingId === b.id}
-                          onClick={() => handleBookingAction(b, 'active')}
-                          className="px-3.5 py-2 text-xs font-medium bg-emerald-700 text-white rounded-lg hover:bg-emerald-800 cursor-pointer"
-                        >
-                          {t.providerView.startService}
-                        </button>
-                      )}
-
-                      {(b.status === 'accepted' || b.status === 'active') && (
-                        <button
-                          type="button"
-                          disabled={busyBookingId === b.id}
-                          onClick={() => handleBookingAction(b, 'completed')}
-                          className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium bg-[#111C16] text-white rounded-lg hover:bg-slate-800 cursor-pointer"
-                        >
-                          <CheckCircle2 className="w-3.5 h-3.5" />
-                          <span>{t.providerView.markCompleted}</span>
-                        </button>
-                      )}
-                    </div>
-                  </div>
-
-                  {/* Simple 1-Tap Live Location Toggle for Active/Accepted Jobs */}
-                  {showLocationTools && (
-                    <div className="pt-3 border-t border-[#E2E8E4] flex flex-wrap items-center justify-between gap-3">
-                      <div className="flex items-center gap-2 text-xs font-medium text-[#111C16]">
-                        <span
-                          className={`w-2 h-2 rounded-full ${
-                            isSharing ? 'bg-emerald-600 animate-pulse' : 'bg-slate-400'
-                          }`}
-                        />
-                        <span>
-                          {isSharing ? t.mapTracking.providerSharingActive : t.mapTracking.liveTrackingTitle}
-                        </span>
-                      </div>
-
-                      <div className="flex flex-wrap items-center gap-2 shrink-0">
-                        <button
-                          type="button"
-                          disabled={busyTrackingId === b.id}
-                          onClick={() => (isSharing ? handleStopSharing(b) : handleShareLiveGps(b))}
-                          className={`inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-semibold rounded-lg disabled:opacity-50 cursor-pointer ${
-                            isSharing
-                              ? 'bg-emerald-50 border border-emerald-700/40 text-emerald-900 hover:bg-emerald-100'
-                              : 'bg-emerald-700 text-white hover:bg-emerald-800'
-                          }`}
-                        >
-                          <MapPin className="w-3.5 h-3.5" />
-                          <span>{isSharing ? t.mapTracking.sharingGpsNow : t.mapTracking.shareMyGps}</span>
-                        </button>
-
-                        {isSharing && (
-                          <button
-                            type="button"
-                            disabled={busyTrackingId === b.id}
-                            onClick={() => handleMoveCloserDemo(b)}
-                            className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium bg-white border border-[#E2E8E4] text-[#4A5951] rounded-lg hover:bg-slate-50 disabled:opacity-50 cursor-pointer"
-                          >
-                            <Navigation className="w-3 h-3 text-emerald-700" />
-                            <span>{t.mapTracking.moveCloserDemo}</span>
+                            <CheckCircle2 className="w-3.5 h-3.5" />
+                            <span>{t.providerView.markCompleted}</span>
                           </button>
                         )}
                       </div>
                     </div>
-                  )}
-                </div>
-              );
-            })}
-          </div>
-        )}
-      </section>
 
-      {/* My Listed Services */}
-      <section className="space-y-4">
-        <h2 className="text-lg font-semibold text-[#111C16]">
-          {t.providerView.myListingsTitle} ({myServices.length})
-        </h2>
+                    {/* Farm Location Map & External Navigation Link (Module 7) */}
+                    {b.status !== 'cancelled' && b.status !== 'rejected' && (
+                      <div className="pt-3 border-t border-[#E2E8E4] space-y-3">
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setExpandedFarmMapIds((prev) => ({
+                                ...prev,
+                                [b.id]: !isMapExpanded,
+                              }))
+                            }
+                            className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#111C16] hover:underline cursor-pointer"
+                          >
+                            <MapPin className="w-3.5 h-3.5 text-emerald-700" />
+                            <span>
+                              {isMapExpanded ? t.mapTracking.hideMap : t.providerView.locationLabel}
+                            </span>
+                          </button>
 
-        {myServices.length === 0 ? (
-          <div className="bg-white border border-[#E2E8E4] rounded-xl p-10 text-center">
-            <p className="text-sm font-semibold text-[#111C16]">{t.providerView.noServicesYet}</p>
-            <p className="text-xs text-[#4A5951] mt-1">{t.providerView.noServicesHint}</p>
-          </div>
-        ) : (
-          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
-            {myServices.map((svc) => {
-              const catLabel = t.categories[svc.categoryId] ?? svc.categoryName;
-              const unitLabel = t.priceUnits[svc.priceUnit] ?? svc.priceUnit;
-              return (
-                <div
-                  key={svc.id}
-                  className="bg-white border border-[#E2E8E4] rounded-xl overflow-hidden flex flex-col justify-between"
-                >
-                  <div>
-                    <div className="aspect-[4/3] bg-slate-100">
-                      <ServiceImage
-                        imageKey={svc.imageKey}
-                        title={svc.title}
-                        categoryName={catLabel}
-                        categoryId={svc.categoryId}
-                      />
-                    </div>
-                    <div className="p-5 space-y-2">
-                      <div className="text-xs text-[#4A5951]">
-                        {catLabel} · {svc.district} ·{' '}
-                        {svc.isActive
-                          ? t.providerView.activeListingStatus
-                          : t.providerView.suspendedListingStatus}
+                          <div className="flex flex-wrap items-center gap-2">
+                            <a
+                              href={`https://www.google.com/maps/dir/?api=1&destination=${coords.farmerLat},${coords.farmerLng}`}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold bg-white border border-emerald-700/30 text-emerald-900 rounded-lg hover:bg-emerald-50"
+                            >
+                              <Navigation className="w-3.5 h-3.5 text-emerald-700" />
+                              <span>{xt.navigateOnMap}</span>
+                              <ExternalLink className="w-3 h-3" />
+                            </a>
+
+                            {(b.status === 'accepted' || b.status === 'active') && (
+                              <button
+                                type="button"
+                                disabled={busyTrackingId === b.id}
+                                onClick={() =>
+                                  isSharing ? handleStopSharing(b) : handleShareLiveGps(b)
+                                }
+                                className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-lg disabled:opacity-50 cursor-pointer ${
+                                  isSharing
+                                    ? 'bg-emerald-50 border border-emerald-700/40 text-emerald-900'
+                                    : 'bg-emerald-700 text-white hover:bg-emerald-800'
+                                }`}
+                              >
+                                <LocateFixed className="w-3.5 h-3.5" />
+                                <span>
+                                  {isSharing
+                                    ? t.mapTracking.sharingGpsNow
+                                    : t.mapTracking.shareMyGps}
+                                </span>
+                              </button>
+                            )}
+                          </div>
+                        </div>
+
+                        {isMapExpanded && (
+                          <FarmLocationPreviewMap
+                            t={t}
+                            lat={coords.farmerLat}
+                            lng={coords.farmerLng}
+                            label={`${b.farmerName} — ${b.serviceLocation}`}
+                            heightClass="h-[180px]"
+                          />
+                        )}
                       </div>
-                      <h3 className="text-base font-semibold text-[#111C16]">{svc.title}</h3>
-                      <div className="font-mono-num text-sm font-bold text-[#111C16]">
-                        ₹{svc.price.toLocaleString('en-IN')} / {unitLabel}
-                      </div>
-                      <p className="text-xs text-[#4A5951] line-clamp-2">{svc.equipmentDetails}</p>
-                    </div>
+                    )}
                   </div>
+                );
+              })}
+            </div>
+          )}
+        </section>
+      )}
 
-                  <div className="px-5 py-3.5 border-t border-[#E2E8E4] flex items-center justify-between gap-2">
-                    <button
-                      type="button"
-                      onClick={() => onToggleAvailability(svc)}
-                      className={`px-3 py-1.5 text-xs font-medium rounded-lg border cursor-pointer ${
-                        svc.isAvailable
-                          ? 'border-emerald-700/30 bg-emerald-50 text-emerald-900'
-                          : 'border-[#E2E8E4] bg-slate-50 text-[#4A5951]'
-                      }`}
-                    >
-                      {svc.isAvailable
-                        ? t.providerView.availableStatus
-                        : t.providerView.busyStatus}
-                    </button>
-
-                    <div className="flex items-center gap-1.5">
-                      <button
-                        type="button"
-                        onClick={() => openEditForm(svc)}
-                        aria-label="Edit service"
-                        className="p-2 text-[#4A5951] hover:text-[#111C16] border border-[#E2E8E4] rounded-lg cursor-pointer"
-                      >
-                        <Edit3 className="w-3.5 h-3.5" />
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => onDeleteService(svc)}
-                        aria-label="Delete service"
-                        className="p-2 text-red-700 hover:bg-red-50 border border-[#E2E8E4] rounded-lg cursor-pointer"
-                      >
-                        <Trash2 className="w-3.5 h-3.5" />
-                      </button>
-                    </div>
-                  </div>
-                </div>
-              );
-            })}
+      {/* TAB 2: MY EQUIPMENT (Module 4: Multiple Tractors & Equipment) */}
+      {activeTab === 'equipment' && (
+        <section className="space-y-4">
+          <div className="flex items-center justify-between">
+            <h2 className="text-lg font-semibold text-[#111C16]">
+              {xt.myEquipmentTab} ({myEquipment.length})
+            </h2>
+            <button
+              type="button"
+              onClick={openAddTractorForm}
+              className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold bg-emerald-700 text-white rounded-lg hover:bg-emerald-800 cursor-pointer"
+            >
+              <Plus className="w-4 h-4" />
+              <span>{xt.addTractorBtn}</span>
+            </button>
           </div>
-        )}
-      </section>
 
-      {/* Add / Edit Service Modal (Fully Translated + Common Words) */}
-      {showForm && (
+          {myEquipment.length === 0 ? (
+            <div className="bg-white border border-[#E2E8E4] rounded-xl p-10 text-center space-y-2">
+              <p className="text-sm font-semibold text-[#111C16]">{t.providerView.noServicesYet}</p>
+              <p className="text-xs text-[#4A5951]">{t.providerView.noServicesHint}</p>
+            </div>
+          ) : (
+            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
+              {myEquipment.map(renderListingCard)}
+            </div>
+          )}
+        </section>
+      )}
+
+      {/* TAB 3: MY SERVICES (Module 5: Multiple Agricultural Services) */}
+      {activeTab === 'services' && (
+        <section className="space-y-4">
+          <div className="flex items-center justify-between">
+            <h2 className="text-lg font-semibold text-[#111C16]">
+              {xt.myServicesTab} ({myAgriServices.length})
+            </h2>
+            <button
+              type="button"
+              onClick={openAddServiceForm}
+              className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold bg-emerald-700 text-white rounded-lg hover:bg-emerald-800 cursor-pointer"
+            >
+              <Plus className="w-4 h-4" />
+              <span>{xt.addNewServiceBtn}</span>
+            </button>
+          </div>
+
+          {myAgriServices.length === 0 ? (
+            <div className="bg-white border border-[#E2E8E4] rounded-xl p-10 text-center space-y-2">
+              <p className="text-sm font-semibold text-[#111C16]">{t.providerView.noServicesYet}</p>
+              <p className="text-xs text-[#4A5951]">{t.providerView.noServicesHint}</p>
+            </div>
+          ) : (
+            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
+              {myAgriServices.map(renderListingCard)}
+            </div>
+          )}
+        </section>
+      )}
+
+      {/* Optional Rejection Reason Modal (Module 8) */}
+      {rejectTarget && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          className="fixed inset-0 z-50 bg-black/50 flex items-center justify-center p-4"
+        >
+          <div className="bg-white border border-[#E2E8E4] rounded-xl max-w-md w-full p-6 space-y-4">
+            <div className="flex items-center justify-between">
+              <h3 className="text-base font-bold text-[#111C16]">{xt.rejectionReasonTitle}</h3>
+              <button
+                type="button"
+                onClick={() => setRejectTarget(null)}
+                className="p-1 text-[#4A5951] hover:text-[#111C16] cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <p className="text-xs text-[#4A5951]">
+              {rejectTarget.serviceTitle} — {rejectTarget.farmerName} ({rejectTarget.scheduledDate})
+            </p>
+            <textarea
+              rows={3}
+              maxLength={300}
+              value={rejectReason}
+              onChange={(e) => setRejectReason(e.target.value)}
+              placeholder={xt.rejectionReasonPlaceholder}
+              className="w-full px-3 py-2 border border-[#E2E8E4] rounded-lg text-sm"
+            />
+            <div className="flex justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setRejectTarget(null)}
+                className="px-3.5 py-2 text-xs font-medium border border-[#E2E8E4] rounded-lg cursor-pointer"
+              >
+                {t.bookingsView.cancelLabel}
+              </button>
+              <button
+                type="button"
+                disabled={busyBookingId === rejectTarget.id}
+                onClick={async () => {
+                  const target = rejectTarget;
+                  const reasonText = rejectReason.trim();
+                  setRejectTarget(null);
+                  await handleBookingAction(target, 'rejected', reasonText);
+                }}
+                className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold bg-red-700 text-white rounded-lg hover:bg-red-800 cursor-pointer"
+              >
+                <BellOff className="w-3.5 h-3.5" />
+                <span>{xt.confirmRejectBtn}</span>
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Add / Edit Tractor OR Service Modal (Modules 4 & 5) */}
+      {formMode && (
         <div
           role="dialog"
           aria-modal="true"
           className="fixed inset-0 z-50 bg-black/50 flex items-center justify-center p-4"
         >
           <form
-            onSubmit={handleSubmitService}
+            onSubmit={handleSubmitForm}
             className="bg-white border border-[#E2E8E4] rounded-xl max-w-2xl w-full max-h-[90vh] overflow-y-auto p-6 space-y-5"
           >
             <div className="flex items-center justify-between pb-3 border-b border-[#E2E8E4]">
               <div>
                 <h3 className="text-lg font-bold text-[#111C16]">
-                  {editing ? t.providerForm.editTitle : t.providerForm.addTitle}
+                  {formMode === 'tractor'
+                    ? editing
+                      ? xt.editEquipmentTitle
+                      : xt.addTractorBtn
+                    : editing
+                      ? t.providerForm.editTitle
+                      : xt.addNewServiceBtn}
                 </h3>
-                <p className="text-xs text-[#4A5951] mt-0.5">
-                  {t.providerForm.formSubtitle}
-                </p>
+                <p className="text-xs text-[#4A5951] mt-0.5">{t.providerForm.formSubtitle}</p>
               </div>
               <button
                 type="button"
-                onClick={() => setShowForm(false)}
+                onClick={() => {
+                  setFormMode(null);
+                  setEditing(null);
+                }}
                 className="p-1.5 text-[#4A5951] hover:text-[#111C16] cursor-pointer"
               >
                 <X className="w-5 h-5" />
@@ -805,70 +1363,190 @@ export function ProviderHubView({
               </div>
             )}
 
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-              <div>
-                <label className="block text-xs font-medium text-[#111C16] mb-1">
-                  {t.providerForm.categoryLabel}
-                </label>
-                <select
-                  value={categoryId}
-                  onChange={(e) => handleCategoryChange(e.target.value)}
-                  className="w-full px-3 py-2 bg-white border border-[#E2E8E4] rounded-lg text-sm"
-                >
-                  {categories.map((cat) => (
-                    <option key={cat.id} value={cat.id}>
-                      {t.categories[cat.id] ?? cat.name}
-                    </option>
-                  ))}
-                </select>
+            {formMode === 'tractor' ? (
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                <div>
+                  <label className="block text-xs font-medium text-[#111C16] mb-1">
+                    {t.providerForm.listingTitleLabel}
+                  </label>
+                  <input
+                    type="text"
+                    required
+                    minLength={3}
+                    maxLength={140}
+                    value={title}
+                    onChange={(e) => setTitle(e.target.value)}
+                    placeholder="e.g., Mahindra Arjun Novo 605 DI-i"
+                    className="w-full px-3 py-2 border border-[#E2E8E4] rounded-lg text-sm"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-medium text-[#111C16] mb-1">
+                    {xt.brandLabel}
+                  </label>
+                  <input
+                    type="text"
+                    required
+                    maxLength={80}
+                    value={brand}
+                    onChange={(e) => setBrand(e.target.value)}
+                    placeholder="e.g., Mahindra, John Deere, Swaraj, Kubota"
+                    className="w-full px-3 py-2 border border-[#E2E8E4] rounded-lg text-sm"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-medium text-[#111C16] mb-1">
+                    {xt.tractorCategoryLabel}
+                  </label>
+                  <select
+                    value={tractorCategory}
+                    onChange={(e) => {
+                      const next = e.target.value;
+                      setTractorCategory(next);
+                      const found = TRACTOR_CATEGORIES.find((c) => c.id === next);
+                      if (found && !horsepowerInput) {
+                        setHorsepowerInput(String(found.suggestedHp));
+                      }
+                    }}
+                    className="w-full px-3 py-2 bg-white border border-[#E2E8E4] rounded-lg text-sm"
+                  >
+                    {TRACTOR_CATEGORIES.map((c) => (
+                      <option key={c.id} value={c.id}>
+                        {c.label}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                <div>
+                  <label className="block text-xs font-medium text-[#111C16] mb-1">
+                    {xt.hpLabel}
+                  </label>
+                  <input
+                    type="number"
+                    min={10}
+                    max={500}
+                    required
+                    value={horsepowerInput}
+                    onChange={(e) => setHorsepowerInput(e.target.value)}
+                    placeholder="Enter any HP (e.g., 28, 42, 57, 75)"
+                    className="w-full px-3 py-2 border border-[#E2E8E4] rounded-lg text-sm font-mono-num"
+                  />
+                </div>
               </div>
+            ) : (
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                <div>
+                  <label className="block text-xs font-medium text-[#111C16] mb-1">
+                    {t.providerForm.categoryLabel}
+                  </label>
+                  <select
+                    value={serviceCatId}
+                    onChange={(e) => {
+                      const nextId = e.target.value;
+                      setServiceCatId(nextId);
+                      const opt = PROVIDER_SERVICE_CATEGORIES.find((c) => c.id === nextId);
+                      if (opt) {
+                        setSubcategory(opt.subcategories[0]);
+                        setPriceUnit(opt.defaultUnit);
+                        setImageKey(opt.imageKey);
+                      }
+                    }}
+                    className="w-full px-3 py-2 bg-white border border-[#E2E8E4] rounded-lg text-sm"
+                  >
+                    {PROVIDER_SERVICE_CATEGORIES.map((cat) => (
+                      <option key={cat.id} value={cat.id}>
+                        {cat.name}
+                      </option>
+                    ))}
+                  </select>
+                </div>
 
-              <div>
-                <label className="block text-xs font-medium text-[#111C16] mb-1">
-                  {t.providerForm.subcategoryLabel}
-                </label>
-                <select
-                  value={subcategoryIndex}
-                  onChange={(e) => setSubcategoryIndex(Number(e.target.value) || 0)}
-                  className="w-full px-3 py-2 bg-white border border-[#E2E8E4] rounded-lg text-sm"
-                >
-                  {localizedSubcategories.map((sub, idx) => (
-                    <option key={sub} value={idx}>
-                      {sub}
-                    </option>
-                  ))}
-                </select>
+                <div>
+                  <label className="block text-xs font-medium text-[#111C16] mb-1">
+                    {t.providerForm.subcategoryLabel}
+                  </label>
+                  {serviceCatId === 'other_service' ? (
+                    <input
+                      type="text"
+                      required
+                      maxLength={80}
+                      value={customCategoryName}
+                      onChange={(e) => setCustomCategoryName(e.target.value)}
+                      placeholder={xt.customServiceLabel}
+                      className="w-full px-3 py-2 border border-[#E2E8E4] rounded-lg text-sm"
+                    />
+                  ) : (
+                    <select
+                      value={subcategory}
+                      onChange={(e) => setSubcategory(e.target.value)}
+                      className="w-full px-3 py-2 bg-white border border-[#E2E8E4] rounded-lg text-sm"
+                    >
+                      {activeServiceCategoryObj.subcategories.map((sub) => (
+                        <option key={sub} value={sub}>
+                          {sub}
+                        </option>
+                      ))}
+                    </select>
+                  )}
+                </div>
+
+                <div className="sm:col-span-2">
+                  <label className="block text-xs font-medium text-[#111C16] mb-1">
+                    {t.providerForm.listingTitleLabel}
+                  </label>
+                  <input
+                    type="text"
+                    required
+                    minLength={3}
+                    maxLength={140}
+                    value={title}
+                    onChange={(e) => setTitle(e.target.value)}
+                    placeholder={t.providerForm.listingTitlePlaceholder}
+                    className="w-full px-3 py-2 border border-[#E2E8E4] rounded-lg text-sm"
+                  />
+                </div>
               </div>
-            </div>
+            )}
 
-            <div>
-              <label className="block text-xs font-medium text-[#111C16] mb-1">
-                {t.providerForm.listingTitleLabel}
-              </label>
-              <input
-                type="text"
-                required
-                minLength={3}
-                maxLength={140}
-                value={title}
-                onChange={(e) => setTitle(e.target.value)}
-                placeholder={t.providerForm.listingTitlePlaceholder}
-                className="w-full px-3 py-2 border border-[#E2E8E4] rounded-lg text-sm"
-              />
-            </div>
-
-            <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+            {/* Multi-Rate Pricing Section */}
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 bg-[#F7F9F7] border border-[#E2E8E4] rounded-xl p-3.5">
               <div>
                 <label className="block text-xs font-medium text-[#111C16] mb-1">
-                  {t.providerForm.priceLabel}
+                  {xt.pricePerHourLabel}
                 </label>
                 <input
                   type="number"
-                  min={1}
-                  required
-                  value={price}
-                  onChange={(e) => setPrice(Math.max(1, Number(e.target.value) || 0))}
-                  className="w-full px-3 py-2 border border-[#E2E8E4] rounded-lg text-sm font-mono-num"
+                  min={0}
+                  value={pricePerHour}
+                  onChange={(e) => setPricePerHour(e.target.value)}
+                  placeholder="Optional"
+                  className="w-full px-3 py-2 bg-white border border-[#E2E8E4] rounded-lg text-sm font-mono-num"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-medium text-[#111C16] mb-1">
+                  {xt.pricePerAcreLabel}
+                </label>
+                <input
+                  type="number"
+                  min={0}
+                  value={pricePerAcre}
+                  onChange={(e) => setPricePerAcre(e.target.value)}
+                  placeholder="Optional"
+                  className="w-full px-3 py-2 bg-white border border-[#E2E8E4] rounded-lg text-sm font-mono-num"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-medium text-[#111C16] mb-1">
+                  {xt.pricePerDayLabel}
+                </label>
+                <input
+                  type="number"
+                  min={0}
+                  value={pricePerDay}
+                  onChange={(e) => setPricePerDay(e.target.value)}
+                  placeholder="Optional"
+                  className="w-full px-3 py-2 bg-white border border-[#E2E8E4] rounded-lg text-sm font-mono-num"
                 />
               </div>
 
@@ -881,9 +1559,9 @@ export function ProviderHubView({
                   onChange={(e) => setPriceUnit(e.target.value as PriceUnit)}
                   className="w-full px-3 py-2 bg-white border border-[#E2E8E4] rounded-lg text-sm"
                 >
-                  {PRICE_UNITS.map((unitKey) => (
-                    <option key={unitKey} value={unitKey}>
-                      {t.providerForm.perUnitLabels[unitKey]}
+                  {PRICE_UNITS.map((u) => (
+                    <option key={u} value={u}>
+                      {t.providerForm.perUnitLabels[u]}
                     </option>
                   ))}
                 </select>
@@ -891,11 +1569,104 @@ export function ProviderHubView({
 
               <div>
                 <label className="block text-xs font-medium text-[#111C16] mb-1">
+                  {t.providerForm.priceLabel}
+                </label>
+                <input
+                  type="number"
+                  min={1}
+                  required
+                  value={primaryPrice}
+                  onChange={(e) => setPrimaryPrice(Math.max(1, Number(e.target.value) || 1))}
+                  className="w-full px-3 py-2 bg-white border border-[#E2E8E4] rounded-lg text-sm font-mono-num"
+                />
+              </div>
+
+              <div>
+                <label className="block text-xs font-medium text-[#111C16] mb-1">
+                  {xt.additionalChargesLabel}
+                </label>
+                <input
+                  type="text"
+                  maxLength={200}
+                  value={additionalCharges}
+                  onChange={(e) => setAdditionalCharges(e.target.value)}
+                  placeholder="e.g., Operator included; extra fuel >10km"
+                  className="w-full px-3 py-2 bg-white border border-[#E2E8E4] rounded-lg text-sm"
+                />
+              </div>
+            </div>
+
+            {/* Service Base Address Selector (No Radius Input) */}
+            <div className="bg-[#F7F9F7] border border-[#E2E8E4] rounded-xl p-3.5 space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <label className="text-xs font-semibold text-[#111C16]">
+                  {xt.addressBookTitleProvider}
+                </label>
+                <div className="flex items-center gap-3">
+                  <button
+                    type="button"
+                    onClick={() => onOpenAddressBook('add')}
+                    className="inline-flex items-center gap-1 text-[11px] font-semibold text-emerald-800 hover:underline cursor-pointer"
+                  >
+                    <Plus className="w-3 h-3" />
+                    <span>{xt.addProviderAddressBtn}</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handleCaptureListingGps}
+                    className="inline-flex items-center gap-1 text-[11px] font-semibold text-emerald-800 hover:underline cursor-pointer"
+                  >
+                    <LocateFixed className="w-3 h-3" />
+                    <span>{xt.useGpsLocation}</span>
+                  </button>
+                </div>
+              </div>
+
+              {providerAddresses.length > 0 && (
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                  {providerAddresses.map((addr) => {
+                    const selected = selectedListingAddressId === addr.id;
+                    return (
+                      <button
+                        key={addr.id}
+                        type="button"
+                        onClick={() => {
+                          setSelectedListingAddressId(addr.id);
+                          setHubName(
+                            LOCATION_HUBS.find((h) => h.district === addr.district)?.name ??
+                              LOCATION_HUBS[0].name,
+                          );
+                          setCustomLat(addr.lat);
+                          setCustomLng(addr.lng);
+                        }}
+                        className={`text-left p-2.5 rounded-lg border cursor-pointer ${
+                          selected
+                            ? 'border-emerald-700 bg-emerald-50 ring-1 ring-emerald-700'
+                            : 'border-[#E2E8E4] bg-white hover:bg-slate-50'
+                        }`}
+                      >
+                        <div className="text-xs font-bold text-[#111C16]">{addr.label}</div>
+                        <div className="text-[11px] text-[#4A5951] truncate mt-0.5">
+                          {formatShortAddress(addr)}
+                        </div>
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
+
+              <div>
+                <label className="block text-[11px] font-medium text-[#4A5951] mb-1">
                   {t.providerForm.locationHubLabel}
                 </label>
                 <select
                   value={hubName}
-                  onChange={(e) => setHubName(e.target.value)}
+                  onChange={(e) => {
+                    setSelectedListingAddressId('');
+                    setHubName(e.target.value);
+                    setCustomLat(null);
+                    setCustomLng(null);
+                  }}
                   className="w-full px-3 py-2 bg-white border border-[#E2E8E4] rounded-lg text-sm"
                 >
                   {LOCATION_HUBS.map((h) => (
@@ -904,19 +1675,24 @@ export function ProviderHubView({
                     </option>
                   ))}
                 </select>
+                {customLat !== null && customLng !== null && (
+                  <p className="text-[11px] font-mono-num text-emerald-800 mt-1">
+                    GPS: {customLat.toFixed(4)}, {customLng.toFixed(4)}
+                  </p>
+                )}
               </div>
             </div>
 
             <div>
               <label className="block text-xs font-medium text-[#111C16] mb-1">
-                {localizedSpec.specLabel}
+                {t.bookingModal.equipmentSpecs}
               </label>
               <input
                 type="text"
                 maxLength={300}
                 value={equipmentDetails}
                 onChange={(e) => setEquipmentDetails(e.target.value)}
-                placeholder={localizedSpec.specPlaceholder}
+                placeholder="e.g., 4WD, 7-ft rotavator, cultivator, seed drill included"
                 className="w-full px-3 py-2 border border-[#E2E8E4] rounded-lg text-sm"
               />
             </div>
@@ -937,47 +1713,105 @@ export function ProviderHubView({
               />
             </div>
 
-            <div>
-              <label className="block text-xs font-medium text-[#111C16] mb-1">
-                {t.providerForm.visualLabel}
-              </label>
-              <select
-                value={imageKey}
-                onChange={(e) => setImageKey(e.target.value)}
-                className="w-full px-3 py-2 bg-white border border-[#E2E8E4] rounded-lg text-sm"
-              >
-                {Object.entries(GENERATED_IMAGE_MAP).map(([k, v]) => (
-                  <option key={k} value={k}>
-                    {t.providerForm.visualLabels[k] ?? v.label}
-                  </option>
+            {/* Multiple Photo Upload (Module 4 & 5) */}
+            <div className="space-y-2">
+              <div className="flex items-center justify-between">
+                <label className="text-xs font-medium text-[#111C16]">
+                  {xt.uploadPhotosLabel}
+                </label>
+                <span className="text-[11px] text-[#4A5951]">{xt.photosHint}</span>
+              </div>
+              <div className="flex flex-wrap items-center gap-3">
+                {photoUrls.map((url, idx) => (
+                  <div
+                    key={idx}
+                    className="relative w-20 h-16 rounded-lg overflow-hidden border border-[#E2E8E4]"
+                  >
+                    <img src={url} alt="" className="w-full h-full object-cover" />
+                    <button
+                      type="button"
+                      onClick={() => setPhotoUrls((prev) => prev.filter((_, i) => i !== idx))}
+                      aria-label="Remove photo"
+                      className="absolute top-1 right-1 w-5 h-5 rounded-full bg-black/70 text-white flex items-center justify-center cursor-pointer"
+                    >
+                      <X className="w-3 h-3" />
+                    </button>
+                  </div>
                 ))}
-                <option value="svg_seeds">{t.providerForm.visualLabels.svg_seeds}</option>
-                <option value="svg_crops">{t.providerForm.visualLabels.svg_crops}</option>
-                <option value="svg_cattle">{t.providerForm.visualLabels.svg_cattle}</option>
-              </select>
+
+                {photoUrls.length < BLUEPRINT_LIMITS.PHOTO_ARRAY_MAX && (
+                  <label className="w-28 h-16 rounded-lg border border-dashed border-emerald-700/50 bg-[#F7F9F7] flex flex-col items-center justify-center text-[11px] font-medium text-emerald-800 cursor-pointer hover:bg-emerald-50">
+                    <ImagePlus className="w-4 h-4 mb-0.5" />
+                    <span>{uploadingPhotos ? '...' : 'Upload'}</span>
+                    <input
+                      type="file"
+                      accept="image/*"
+                      multiple
+                      disabled={uploadingPhotos}
+                      onChange={handlePhotoUpload}
+                      className="hidden"
+                    />
+                  </label>
+                )}
+              </div>
+
+              <div>
+                <label className="block text-[11px] text-[#4A5951] mb-1">
+                  {t.providerForm.visualLabel}
+                </label>
+                <select
+                  value={imageKey}
+                  onChange={(e) => setImageKey(e.target.value)}
+                  className="w-full px-3 py-2 bg-white border border-[#E2E8E4] rounded-lg text-sm"
+                >
+                  {Object.entries(GENERATED_IMAGE_MAP).map(([k, v]) => (
+                    <option key={k} value={k}>
+                      {t.providerForm.visualLabels[k] ?? v.label}
+                    </option>
+                  ))}
+                  <option value="svg_seeds">{t.providerForm.visualLabels.svg_seeds}</option>
+                  <option value="svg_crops">{t.providerForm.visualLabels.svg_crops}</option>
+                  <option value="svg_cattle">{t.providerForm.visualLabels.svg_cattle}</option>
+                </select>
+              </div>
             </div>
 
-            <label className="flex items-center gap-2 text-xs font-medium text-[#111C16] cursor-pointer">
-              <input
-                type="checkbox"
-                checked={isAvailable}
-                onChange={(e) => setIsAvailable(e.target.checked)}
-                className="rounded border-slate-300 text-emerald-700"
-              />
-              <span>{t.providerForm.availableCheckbox}</span>
-            </label>
+            <div className="flex flex-wrap items-center gap-6">
+              <label className="flex items-center gap-2 text-xs font-medium text-[#111C16] cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={isAvailable}
+                  onChange={(e) => setIsAvailable(e.target.checked)}
+                  className="rounded border-slate-300 text-emerald-700"
+                />
+                <span>{t.providerForm.availableCheckbox}</span>
+              </label>
+
+              <label className="flex items-center gap-2 text-xs font-medium text-[#111C16] cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={isDisabled}
+                  onChange={(e) => setIsDisabled(e.target.checked)}
+                  className="rounded border-slate-300 text-amber-600"
+                />
+                <span>{xt.disableListingBtn}</span>
+              </label>
+            </div>
 
             <div className="flex justify-end gap-3 pt-2 border-t border-[#E2E8E4]">
               <button
                 type="button"
-                onClick={() => setShowForm(false)}
+                onClick={() => {
+                  setFormMode(null);
+                  setEditing(null);
+                }}
                 className="px-4 py-2 text-sm font-medium border border-[#E2E8E4] rounded-lg cursor-pointer"
               >
                 {t.providerForm.cancelButton}
               </button>
               <button
                 type="submit"
-                disabled={saving}
+                disabled={saving || uploadingPhotos}
                 className="px-5 py-2 text-sm font-medium bg-emerald-700 text-white rounded-lg hover:bg-emerald-800 disabled:opacity-50 cursor-pointer"
               >
                 {saving

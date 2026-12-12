@@ -1,15 +1,17 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import type { User } from 'firebase/auth';
 import {
   Bell,
   Calendar,
+  Check,
   CheckCircle2,
+  ChevronDown,
   Columns3,
   Flag,
   Globe,
-  LayoutList,
-  Map as MapIcon,
+  LocateFixed,
   MapPin,
+  Plus,
   Search,
   ShieldCheck,
   SlidersHorizontal,
@@ -17,17 +19,23 @@ import {
   X,
 } from 'lucide-react';
 import { LOCATION_HUBS, LocationHub, haversineKm } from '../data/catalog';
+import { EXTRA_TRANSLATIONS } from '../data/extraTranslations';
 import { LANGUAGE_LABELS, TranslationBundle } from '../data/i18n';
 import {
   AppNotification,
   PreferredLanguage,
+  PriceUnit,
   Review,
+  SavedAddress,
   ServiceCategory,
   ServiceListing,
   UserPrivateInfo,
   UserProfile,
+  formatSavedAddress,
+  formatShortAddress,
+  getFarmerNameForProfile,
 } from '../types/marketplace';
-import { MarketplaceServicesMap } from './LiveTrackingMap';
+import { FindNearbyTractors } from './FindNearbyTractors';
 import { ServiceImage } from './ServiceImage';
 import { WeatherWidget } from './WeatherWidget';
 
@@ -35,6 +43,8 @@ interface MarketplaceViewProps {
   user: User | null;
   profile: UserProfile | null;
   privateInfo: UserPrivateInfo | null;
+  savedAddresses: SavedAddress[];
+  activeAddress: SavedAddress | null;
   isAdmin: boolean;
   language: PreferredLanguage;
   onChangeLanguage: (lang: PreferredLanguage) => void;
@@ -45,7 +55,8 @@ interface MarketplaceViewProps {
   reviews: Review[];
   notifications: AppNotification[];
   selectedHub: LocationHub;
-  onSelectHub: (hub: LocationHub) => void;
+  onSelectAddress: (addr: SavedAddress) => Promise<void>;
+  onOpenAddressBook: (initialView?: 'list' | 'add') => void;
   onOpenNotifications: () => void;
   onRequireSignIn: () => void;
   onSeedCatalog: () => Promise<void>;
@@ -54,7 +65,11 @@ interface MarketplaceViewProps {
     scheduledDate: string;
     scheduledTime: string;
     serviceLocation: string;
+    farmerLat?: number;
+    farmerLng?: number;
     quantity: number;
+    selectedPriceUnit?: PriceUnit;
+    selectedUnitPrice?: number;
     notes: string;
     payNowTestMode: boolean;
   }) => Promise<void>;
@@ -70,6 +85,8 @@ export function MarketplaceView({
   user,
   profile,
   privateInfo,
+  savedAddresses,
+  activeAddress,
   isAdmin,
   language,
   onChangeLanguage,
@@ -80,7 +97,8 @@ export function MarketplaceView({
   reviews,
   notifications,
   selectedHub,
-  onSelectHub,
+  onSelectAddress,
+  onOpenAddressBook,
   onOpenNotifications,
   onRequireSignIn,
   onSeedCatalog,
@@ -88,16 +106,34 @@ export function MarketplaceView({
   onSubmitReport,
   onViewBookings,
 }: MarketplaceViewProps) {
+  const xt = EXTRA_TRANSLATIONS[language];
+  const farmerAddresses = useMemo(
+    () => savedAddresses.filter((a) => a.roleType === 'farmer'),
+    [savedAddresses],
+  );
+
+  const effectiveCenter: LocationHub = useMemo(() => {
+    if (activeAddress) {
+      return {
+        name: activeAddress.label,
+        district: activeAddress.district,
+        lat: activeAddress.lat,
+        lng: activeAddress.lng,
+      };
+    }
+    return selectedHub;
+  }, [activeAddress, selectedHub]);
+
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedCategoryId, setSelectedCategoryId] = useState<string>('all');
   const [districtFilter, setDistrictFilter] = useState<string>('all');
   const [availableOnly, setAvailableOnly] = useState<boolean>(false);
   const [sortBy, setSortBy] = useState<'distance' | 'price_asc' | 'price_desc' | 'rating'>('distance');
-  const [viewMode, setViewMode] = useState<'list' | 'map'>('list');
   const [compareIds, setCompareIds] = useState<string[]>([]);
   const [showCompareModal, setShowCompareModal] = useState(false);
 
   const [activeService, setActiveService] = useState<ServiceListing | null>(null);
+  const [activePhotoIdx, setActivePhotoIdx] = useState(0);
   const [scheduledDate, setScheduledDate] = useState(() => {
     const d = new Date(Date.now() + 86400000);
     return d.toISOString().slice(0, 10);
@@ -105,9 +141,22 @@ export function MarketplaceView({
   const [timeHour, setTimeHour] = useState('07');
   const [timeMinute, setTimeMinute] = useState('00');
   const [timePeriod, setTimePeriod] = useState<'AM' | 'PM'>('AM');
-  const [serviceLocation, setServiceLocation] = useState(
-    profile?.location ? `${profile.location}, ${profile.district}` : selectedHub.name,
+  const [selectedBookingAddressId, setSelectedBookingAddressId] = useState<string>(
+    activeAddress?.id ?? '',
   );
+  const [serviceLocation, setServiceLocation] = useState(
+    activeAddress
+      ? formatSavedAddress(activeAddress)
+      : profile?.farmerLocation
+        ? `${profile.farmerLocation}, ${profile.farmerDistrict || profile.district}`
+        : selectedHub.name,
+  );
+  const [farmerLat, setFarmerLat] = useState<number | undefined>(activeAddress?.lat);
+  const [farmerLng, setFarmerLng] = useState<number | undefined>(activeAddress?.lng);
+  const [capturingGps, setCapturingGps] = useState(false);
+  const [gpsLocationMsg, setGpsLocationMsg] = useState<string | null>(null);
+
+  const [selectedRateUnit, setSelectedRateUnit] = useState<PriceUnit>('hour');
   const [quantityText, setQuantityText] = useState('1');
   const [notes, setNotes] = useState('');
   const [payNowTestMode, setPayNowTestMode] = useState(false);
@@ -120,24 +169,51 @@ export function MarketplaceView({
   const [reportTarget, setReportTarget] = useState<ServiceListing | null>(null);
   const [reportReason, setReportReason] = useState('');
   const [reportSubmitting, setReportSubmitting] = useState(false);
+  const [reportError, setReportError] = useState<string | null>(null);
   const [seeding, setSeeding] = useState(false);
 
   const unreadCount = notifications.filter((n) => !n.isRead).length;
 
+  useEffect(() => {
+    if (!activeAddress || !activeService) return;
+    setSelectedBookingAddressId(activeAddress.id);
+    setServiceLocation(formatSavedAddress(activeAddress));
+    setFarmerLat(activeAddress.lat);
+    setFarmerLng(activeAddress.lng);
+  }, [activeAddress, activeService]);
+
   const getSimpleCardTitle = (svc: ServiceListing) => {
     if (svc.id.startsWith('svc_') && t.shortServiceNames[svc.categoryId]) {
-      return t.shortServiceNames[svc.categoryId];
+      return svc.title.length > 26 ? t.shortServiceNames[svc.categoryId] : svc.title;
     }
-    return t.shortServiceNames[svc.categoryId] && svc.title.length > 26
-      ? t.shortServiceNames[svc.categoryId]
-      : svc.title;
+    return svc.title;
   };
 
-  const getCategoryLabel = (cat: ServiceCategory) =>
-    t.categories[cat.id] ?? cat.name;
+  const getCategoryLabel = (cat: ServiceCategory) => t.categories[cat.id] ?? cat.name;
+  const getUnitLabel = (unit: ServiceListing['priceUnit']) => t.priceUnits[unit] ?? unit;
 
-  const getUnitLabel = (unit: ServiceListing['priceUnit']) =>
-    t.priceUnits[unit] ?? unit;
+  const rateOptionsForActive = useMemo(() => {
+    if (!activeService) return [] as { unit: PriceUnit; price: number }[];
+    const opts: { unit: PriceUnit; price: number }[] = [];
+    if (activeService.pricePerHour && activeService.pricePerHour > 0) {
+      opts.push({ unit: 'hour', price: activeService.pricePerHour });
+    }
+    if (activeService.pricePerAcre && activeService.pricePerAcre > 0) {
+      opts.push({ unit: 'acre', price: activeService.pricePerAcre });
+    }
+    if (activeService.pricePerDay && activeService.pricePerDay > 0) {
+      opts.push({ unit: 'day', price: activeService.pricePerDay });
+    }
+    if (!opts.some((o) => o.unit === activeService.priceUnit)) {
+      opts.unshift({ unit: activeService.priceUnit, price: activeService.price });
+    }
+    return opts;
+  }, [activeService]);
+
+  const activeUnitPrice = useMemo(() => {
+    const matched = rateOptionsForActive.find((o) => o.unit === selectedRateUnit);
+    return matched?.price ?? activeService?.price ?? 0;
+  }, [rateOptionsForActive, selectedRateUnit, activeService]);
 
   const ratingsByService = useMemo(() => {
     const map: Record<string, { avg: number; count: number; items: Review[] }> = {};
@@ -155,9 +231,14 @@ export function MarketplaceView({
     return map;
   }, [reviews]);
 
+  const visibleServices = useMemo(
+    () => services.filter((s) => s.isActive && !s.isDisabled),
+    [services],
+  );
+
   const enrichedServices = useMemo(() => {
-    return services.map((svc) => {
-      const distanceKm = haversineKm(selectedHub.lat, selectedHub.lng, svc.lat, svc.lng);
+    return visibleServices.map((svc) => {
+      const distanceKm = haversineKm(effectiveCenter.lat, effectiveCenter.lng, svc.lat, svc.lng);
       const stats = ratingsByService[svc.id] ?? { avg: 0, count: 0, items: [] };
       return {
         ...svc,
@@ -167,7 +248,7 @@ export function MarketplaceView({
         serviceReviews: stats.items,
       };
     });
-  }, [services, selectedHub, ratingsByService]);
+  }, [visibleServices, effectiveCenter, ratingsByService]);
 
   const filteredServices = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
@@ -178,7 +259,7 @@ export function MarketplaceView({
         if (availableOnly && !svc.isAvailable) return false;
         if (q) {
           const shortTitle = getSimpleCardTitle(svc);
-          const hay = `${svc.title} ${shortTitle} ${svc.categoryName} ${svc.subcategory} ${svc.providerName} ${svc.district}`.toLowerCase();
+          const hay = `${svc.title} ${shortTitle} ${svc.brand || ''} ${svc.categoryName} ${svc.subcategory} ${svc.providerName} ${svc.district}`.toLowerCase();
           if (!hay.includes(q)) return false;
         }
         return true;
@@ -189,7 +270,7 @@ export function MarketplaceView({
         if (sortBy === 'rating') return b.ratingAvg - a.ratingAvg;
         return a.distanceKm - b.distanceKm;
       });
-  }, [enrichedServices, selectedCategoryId, districtFilter, availableOnly, searchQuery, sortBy, t]);
+  }, [enrichedServices, selectedCategoryId, districtFilter, availableOnly, searchQuery, sortBy]);
 
   const compareServices = useMemo(
     () => enrichedServices.filter((s) => compareIds.includes(s.id)),
@@ -206,12 +287,64 @@ export function MarketplaceView({
 
   const openServiceDetail = (svc: ServiceListing) => {
     setActiveService(svc);
+    setActivePhotoIdx(0);
+    setSelectedRateUnit(svc.priceUnit);
     setBookingError(null);
     setBookingBanner(null);
+    setGpsLocationMsg(null);
     setQuantityText('1');
     setPayNowTestMode(false);
-    setServiceLocation(
-      privateInfo?.address || (profile ? `${profile.location}, ${profile.district}` : selectedHub.name),
+    const chosenAddr = activeAddress ?? farmerAddresses[0] ?? null;
+    if (chosenAddr) {
+      setSelectedBookingAddressId(chosenAddr.id);
+      setServiceLocation(formatSavedAddress(chosenAddr));
+      setFarmerLat(chosenAddr.lat);
+      setFarmerLng(chosenAddr.lng);
+    } else {
+      setSelectedBookingAddressId('');
+      setServiceLocation(
+        privateInfo?.address ||
+          (profile
+            ? `${profile.farmerLocation || profile.location}, ${profile.farmerDistrict || profile.district}`
+            : selectedHub.name),
+      );
+      setFarmerLat(selectedHub.lat);
+      setFarmerLng(selectedHub.lng);
+    }
+  };
+
+  const handleSelectBookingAddressCard = (addr: SavedAddress) => {
+    setSelectedBookingAddressId(addr.id);
+    setServiceLocation(formatSavedAddress(addr));
+    setFarmerLat(addr.lat);
+    setFarmerLng(addr.lng);
+    setGpsLocationMsg(null);
+    void onSelectAddress(addr).catch((err) => {
+      setBookingError(err instanceof Error ? err.message : 'Unable to switch active farm address.');
+    });
+  };
+
+  const handleCaptureBookingGps = () => {
+    if (!('geolocation' in navigator)) {
+      setGpsLocationMsg(xt.gpsDeniedHint);
+      return;
+    }
+    setCapturingGps(true);
+    setGpsLocationMsg(null);
+    navigator.geolocation.getCurrentPosition(
+      (pos) => {
+        setFarmerLat(pos.coords.latitude);
+        setFarmerLng(pos.coords.longitude);
+        setCapturingGps(false);
+        setGpsLocationMsg(
+          `${xt.fieldCoordsSaved}: ${pos.coords.latitude.toFixed(5)}, ${pos.coords.longitude.toFixed(5)}`,
+        );
+      },
+      () => {
+        setCapturingGps(false);
+        setGpsLocationMsg(xt.gpsDeniedHint);
+      },
+      { enableHighAccuracy: true, timeout: 6000, maximumAge: 60000 },
     );
   };
 
@@ -222,6 +355,10 @@ export function MarketplaceView({
     if (!activeService) return;
     if (!isSignedIn) {
       onRequireSignIn();
+      return;
+    }
+    if (serviceLocation.trim().length < 2) {
+      setBookingError('Please enter or select your farm location (minimum 2 characters).');
       return;
     }
     const parsedHour = Math.min(12, Math.max(1, parseInt(timeHour, 10) || 7));
@@ -235,8 +372,12 @@ export function MarketplaceView({
         service: activeService,
         scheduledDate,
         scheduledTime: formattedTime,
-        serviceLocation,
+        serviceLocation: serviceLocation.trim(),
+        farmerLat,
+        farmerLng,
         quantity: parsedQuantity,
+        selectedPriceUnit: selectedRateUnit,
+        selectedUnitPrice: activeUnitPrice,
         notes,
         payNowTestMode,
       });
@@ -256,15 +397,22 @@ export function MarketplaceView({
       onRequireSignIn();
       return;
     }
+    if (reportReason.trim().length < 5) {
+      setReportError('Please enter at least 5 characters describing the issue.');
+      return;
+    }
     setReportSubmitting(true);
+    setReportError(null);
     try {
       await onSubmitReport({
         targetType: 'service',
         targetId: reportTarget.id,
-        reason: reportReason,
+        reason: reportReason.trim(),
       });
       setReportTarget(null);
       setReportReason('');
+    } catch (err) {
+      setReportError(err instanceof Error ? err.message : 'Unable to submit report.');
     } finally {
       setReportSubmitting(false);
     }
@@ -274,22 +422,27 @@ export function MarketplaceView({
     setSeeding(true);
     try {
       await onSeedCatalog();
+    } catch (err) {
+      console.error('Seed catalog failed:', err);
     } finally {
       setSeeding(false);
     }
   };
 
   const activeServiceReviews = activeService ? ratingsByService[activeService.id]?.items ?? [] : [];
+  const activePhotos = activeService?.photoUrls?.filter(Boolean) ?? [];
 
   return (
     <div className="max-w-[1280px] mx-auto px-4 sm:px-6 py-8 space-y-8">
-      {/* Workspace Toolbar: Welcome + Language + Location + Updates */}
+      {/* Workspace Toolbar: Namaste + Farmer Name + Zepto-style Farm Address Picker + Language + Updates */}
       <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4 pb-6 border-b border-[#E2E8E4]">
         <div>
           <p className="text-xs font-medium text-[#4A5951]">
-            {profile ? `${t.marketplace.welcomeBack}, ${profile.displayName}` : t.marketplace.marketplaceSubtitle}
+            {profile
+              ? `${t.marketplace.welcomeBack}, ${getFarmerNameForProfile(profile)}`
+              : t.marketplace.marketplaceSubtitle}
             <span aria-hidden="true" className="mx-2">·</span>
-            <span>{selectedHub.district}</span>
+            <span>{effectiveCenter.district}</span>
           </p>
           <h1 className="text-2xl sm:text-3xl font-bold text-[#111C16] tracking-tight mt-1 text-balance">
             {t.marketplace.heroHeadline}
@@ -297,7 +450,28 @@ export function MarketplaceView({
         </div>
 
         <div className="flex flex-wrap items-center gap-3 shrink-0">
-          {/* Direct Language Switcher on Main Dashboard */}
+          {/* Zepto-style clickable Farm Land Address Bar */}
+          <button
+            type="button"
+            onClick={() => onOpenAddressBook('list')}
+            className="flex items-center gap-2.5 bg-white border border-emerald-700/30 rounded-lg px-3.5 py-2 text-left min-h-[44px] max-w-[300px] hover:bg-emerald-50/40 transition-colors cursor-pointer"
+          >
+            <MapPin className="w-4 h-4 text-emerald-700 shrink-0" />
+            <div className="min-w-0 flex-1">
+              <div className="text-[11px] font-bold text-emerald-800 flex items-center gap-1">
+                <span className="truncate">
+                  {activeAddress ? activeAddress.label : xt.activeAddressLabel}
+                </span>
+                <ChevronDown className="w-3 h-3 shrink-0" />
+              </div>
+              <div className="text-xs font-medium text-[#111C16] truncate">
+                {activeAddress
+                  ? formatShortAddress(activeAddress)
+                  : `${selectedHub.name} (${selectedHub.district})`}
+              </div>
+            </div>
+          </button>
+
           <label className="flex items-center gap-2 bg-white border border-[#E2E8E4] rounded-lg px-3 py-2.5 text-sm min-h-[44px]">
             <Globe className="w-4 h-4 text-emerald-700 shrink-0" />
             <select
@@ -309,26 +483,6 @@ export function MarketplaceView({
               {(Object.keys(LANGUAGE_LABELS) as PreferredLanguage[]).map((langKey) => (
                 <option key={langKey} value={langKey}>
                   {LANGUAGE_LABELS[langKey]}
-                </option>
-              ))}
-            </select>
-          </label>
-
-          {/* Location Selector */}
-          <label className="flex items-center gap-2 bg-white border border-[#E2E8E4] rounded-lg px-3 py-2.5 text-sm min-h-[44px]">
-            <MapPin className="w-4 h-4 text-emerald-700 shrink-0" />
-            <select
-              aria-label="Select farming location"
-              value={selectedHub.name}
-              onChange={(e) => {
-                const hub = LOCATION_HUBS.find((h) => h.name === e.target.value);
-                if (hub) onSelectHub(hub);
-              }}
-              className="bg-transparent text-[#111C16] font-medium focus:outline-none cursor-pointer"
-            >
-              {LOCATION_HUBS.map((hub) => (
-                <option key={hub.name} value={hub.name}>
-                  {hub.name} ({hub.district})
                 </option>
               ))}
             </select>
@@ -392,9 +546,9 @@ export function MarketplaceView({
               </div>
               <div>
                 <div className="font-mono-num text-lg font-bold text-[#111C16]">
-                  {services.filter((s) => s.providerVerified).length}
+                  {visibleServices.length}
                 </div>
-                <div className="text-xs text-[#4A5951]">{t.marketplace.statVerified}</div>
+                <div className="text-xs text-[#4A5951]">{t.marketplace.listingsShown}</div>
               </div>
             </div>
           </div>
@@ -409,16 +563,14 @@ export function MarketplaceView({
           />
           <div className="absolute inset-x-0 bottom-0 p-5 bg-gradient-to-t from-black/75 via-black/35 to-transparent text-white">
             <p className="text-xs font-medium text-white/90">
-              {selectedHub.district} · {t.marketplace.liveAvailability}
+              {effectiveCenter.district} · {t.marketplace.liveAvailability}
             </p>
-            <p className="text-sm font-semibold mt-0.5">
-              {t.marketplace.readyForScheduling}
-            </p>
+            <p className="text-sm font-semibold mt-0.5">{t.marketplace.readyForScheduling}</p>
           </div>
         </div>
       </section>
 
-      {/* Admin Starter Catalog Banner if empty */}
+      {/* Admin Starter Catalog Banner if DB has no seeded listings */}
       {usingFallbackCatalog && isAdmin && (
         <div className="bg-white border border-emerald-700/30 rounded-xl p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
           <div>
@@ -426,7 +578,7 @@ export function MarketplaceView({
               Publish the starter marketplace catalog to Firestore
             </p>
             <p className="text-xs text-[#4A5951] mt-1">
-              Populate all 14 agricultural categories and 8 regional service listings so farmers can submit live bookings.
+              Populate all 14 agricultural categories and regional tractor/service listings so farmers can book immediately.
             </p>
           </div>
           <button
@@ -441,10 +593,25 @@ export function MarketplaceView({
       )}
 
       {/* Real-time Weather Widget */}
-      <WeatherWidget hub={selectedHub} t={t} />
+      <WeatherWidget hub={effectiveCenter} t={t} />
 
-      {/* 14 Categories Segmented Filter Grid */}
-      <section aria-label="Agricultural service categories" className="space-y-4">
+      {/* Dedicated Find Nearby Tractors Section (No radius filter, no list/map toggle) */}
+      <FindNearbyTractors
+        t={t}
+        language={language}
+        services={visibleServices}
+        reviews={reviews}
+        selectedHub={effectiveCenter}
+        activeAddress={activeAddress}
+        onOpenAddressBook={() => onOpenAddressBook('list')}
+        compareIds={compareIds}
+        onToggleCompare={toggleCompare}
+        onOpenCompare={() => setShowCompareModal(true)}
+        onSelectTractor={openServiceDetail}
+      />
+
+      {/* All Farm Services Section */}
+      <section aria-label={xt.allServicesTab} className="space-y-4">
         <div className="flex items-center justify-between">
           <h2 className="text-lg font-semibold text-[#111C16]">{t.marketplace.browseByCategory}</h2>
           <span className="text-xs text-[#4A5951] tabular-nums">
@@ -481,7 +648,7 @@ export function MarketplaceView({
         </div>
       </section>
 
-      {/* Filter, Sort & Price Comparison Bar */}
+      {/* Filter, Sort & Price Comparison Bar (No List/Map toggle) */}
       <div className="bg-white border border-[#E2E8E4] rounded-xl p-4 flex flex-wrap items-center justify-between gap-4">
         <div className="flex flex-wrap items-center gap-3">
           <div className="flex items-center gap-1.5 text-xs font-medium text-[#4A5951]">
@@ -509,7 +676,7 @@ export function MarketplaceView({
             onChange={(e) => setSortBy(e.target.value as typeof sortBy)}
             className="px-3 py-2 bg-[#F7F9F7] border border-[#E2E8E4] rounded-lg text-xs font-medium text-[#111C16]"
           >
-            <option value="distance">{t.marketplace.nearestFirst}</option>
+            <option value="distance">{xt.nearestToFarmLabel}</option>
             <option value="price_asc">{t.marketplace.priceLowHigh}</option>
             <option value="price_desc">{t.marketplace.priceHighLow}</option>
             <option value="rating">{t.marketplace.highestRated}</option>
@@ -527,33 +694,6 @@ export function MarketplaceView({
         </div>
 
         <div className="flex items-center gap-3">
-          <div className="flex items-center p-1 bg-[#F7F9F7] border border-[#E2E8E4] rounded-lg">
-            <button
-              type="button"
-              onClick={() => setViewMode('list')}
-              className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-md cursor-pointer ${
-                viewMode === 'list'
-                  ? 'bg-emerald-700 text-white'
-                  : 'text-[#4A5951] hover:text-[#111C16]'
-              }`}
-            >
-              <LayoutList className="w-3.5 h-3.5" />
-              <span>{t.marketplace.listView}</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => setViewMode('map')}
-              className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-md cursor-pointer ${
-                viewMode === 'map'
-                  ? 'bg-emerald-700 text-white'
-                  : 'text-[#4A5951] hover:text-[#111C16]'
-              }`}
-            >
-              <MapIcon className="w-3.5 h-3.5" />
-              <span>{t.marketplace.mapView}</span>
-            </button>
-          </div>
-
           {compareIds.length > 0 && (
             <button
               type="button"
@@ -569,7 +709,7 @@ export function MarketplaceView({
         </div>
       </div>
 
-      {/* Simple, Farmer-Friendly Service Cards Grid or Map */}
+      {/* Live Service Cards Grid */}
       {filteredServices.length === 0 ? (
         <div className="bg-white border border-[#E2E8E4] rounded-xl p-12 text-center">
           <p className="text-base font-semibold text-[#111C16]">{t.marketplace.noMatches}</p>
@@ -587,16 +727,6 @@ export function MarketplaceView({
             {t.marketplace.resetFilters}
           </button>
         </div>
-      ) : viewMode === 'map' ? (
-        <MarketplaceServicesMap
-          t={t}
-          hub={selectedHub}
-          services={filteredServices.map((svc) => ({
-            ...svc,
-            displayTitle: getSimpleCardTitle(svc),
-          }))}
-          onSelectService={openServiceDetail}
-        />
       ) : (
         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
           {filteredServices.map((svc) => {
@@ -616,6 +746,7 @@ export function MarketplaceView({
                   <div className="aspect-[4/3] bg-slate-100 overflow-hidden">
                     <ServiceImage
                       imageKey={svc.imageKey}
+                      photoUrls={svc.photoUrls}
                       title={simpleTitle}
                       categoryName={svc.categoryName}
                       categoryId={svc.categoryId}
@@ -641,9 +772,17 @@ export function MarketplaceView({
                     </div>
 
                     <div className="flex items-center flex-wrap gap-1.5 text-sm text-[#4A5951]">
-                      <span>{svc.district}</span>
+                      <span>{svc.location}, {svc.district}</span>
                       <span aria-hidden="true">·</span>
-                      <span className="font-mono-num">{svc.distanceKm} km</span>
+                      <span className="font-mono-num">{svc.distanceKm} km {xt.fromYourAddress}</span>
+                      {svc.horsepower ? (
+                        <>
+                          <span aria-hidden="true">·</span>
+                          <span className="font-mono-num font-semibold text-emerald-800">
+                            {svc.horsepower} HP
+                          </span>
+                        </>
+                      ) : null}
                       {svc.providerVerified && (
                         <>
                           <span aria-hidden="true">·</span>
@@ -655,9 +794,7 @@ export function MarketplaceView({
                       )}
                     </div>
 
-                    <div className="text-xs text-[#4A5951] truncate">
-                      {svc.providerName}
-                    </div>
+                    <div className="text-xs text-[#4A5951] truncate">{svc.providerName}</div>
                   </div>
                 </button>
 
@@ -711,7 +848,7 @@ export function MarketplaceView({
               <div>
                 <h3 className="text-lg font-bold text-[#111C16]">{t.marketplace.compare}</h3>
                 <p className="text-xs text-[#4A5951] mt-0.5">
-                  {selectedHub.name} ({selectedHub.district})
+                  {effectiveCenter.name} ({effectiveCenter.district})
                 </p>
               </div>
               <button
@@ -764,7 +901,9 @@ export function MarketplaceView({
                     <td className="py-3 pr-4 text-xs text-[#4A5951]">{t.bookingModal.equipmentSpecs}</td>
                     {compareServices.map((svc) => (
                       <td key={svc.id} className="py-3 px-4 text-xs text-[#4A5951]">
-                        {svc.equipmentDetails || 'Standard package'}
+                        {[svc.brand, svc.horsepower ? `${svc.horsepower} HP` : '', svc.equipmentDetails]
+                          .filter(Boolean)
+                          .join(' · ') || 'Standard package'}
                       </td>
                     ))}
                   </tr>
@@ -792,7 +931,7 @@ export function MarketplaceView({
         </div>
       )}
 
-      {/* Service Detail & Contiguous Booking Modal */}
+      {/* Service Detail & Zepto-Style Farm Address Booking Modal */}
       {activeService && (
         <div
           role="dialog"
@@ -812,7 +951,7 @@ export function MarketplaceView({
               <button
                 type="button"
                 onClick={() => setActiveService(null)}
-                className="p-2 text-[#4A5951] hover:text-[#111C16] rounded-lg"
+                className="p-2 text-[#4A5951] hover:text-[#111C16] rounded-lg cursor-pointer"
               >
                 <X className="w-5 h-5" />
               </button>
@@ -820,14 +959,39 @@ export function MarketplaceView({
 
             <div className="p-6 grid grid-cols-1 lg:grid-cols-12 gap-8">
               <div className="lg:col-span-7 space-y-6">
-                <div className="aspect-[4/3] rounded-xl overflow-hidden border border-[#E2E8E4]">
-                  <ServiceImage
-                    imageKey={activeService.imageKey}
-                    title={getSimpleCardTitle(activeService)}
-                    categoryName={activeService.categoryName}
-                    categoryId={activeService.categoryId}
-                  />
+                <div className="aspect-[4/3] rounded-xl overflow-hidden border border-[#E2E8E4] bg-slate-100">
+                  {activePhotos.length > 0 ? (
+                    <img
+                      src={activePhotos[activePhotoIdx] || activePhotos[0]}
+                      alt={activeService.title}
+                      className="w-full h-full object-cover"
+                    />
+                  ) : (
+                    <ServiceImage
+                      imageKey={activeService.imageKey}
+                      title={getSimpleCardTitle(activeService)}
+                      categoryName={activeService.categoryName}
+                      categoryId={activeService.categoryId}
+                    />
+                  )}
                 </div>
+
+                {activePhotos.length > 1 && (
+                  <div className="flex items-center gap-2 overflow-x-auto pb-1">
+                    {activePhotos.map((url, idx) => (
+                      <button
+                        key={idx}
+                        type="button"
+                        onClick={() => setActivePhotoIdx(idx)}
+                        className={`w-16 h-12 rounded-lg overflow-hidden border shrink-0 cursor-pointer ${
+                          activePhotoIdx === idx ? 'border-emerald-700 ring-2 ring-emerald-700' : 'border-[#E2E8E4]'
+                        }`}
+                      >
+                        <img src={url} alt="" className="w-full h-full object-cover" />
+                      </button>
+                    ))}
+                  </div>
+                )}
 
                 <div>
                   <h4 className="text-sm font-semibold text-[#111C16] mb-1.5">
@@ -852,19 +1016,26 @@ export function MarketplaceView({
                       {activeService.location}, {activeService.district}
                     </div>
                   </div>
-                  {activeService.equipmentDetails && (
+                  {(activeService.brand || activeService.horsepower || activeService.equipmentDetails) && (
                     <div>
                       <div className="text-xs text-[#4A5951]">{t.bookingModal.equipmentSpecs}</div>
                       <div className="font-medium text-[#111C16] mt-0.5">
-                        {activeService.equipmentDetails}
+                        {[
+                          activeService.brand,
+                          activeService.horsepower ? `${activeService.horsepower} HP` : '',
+                          activeService.tractorCategory,
+                          activeService.equipmentDetails,
+                        ]
+                          .filter(Boolean)
+                          .join(' · ')}
                       </div>
                     </div>
                   )}
-                  {activeService.licenceInfo && (
+                  {activeService.additionalCharges && (
                     <div>
-                      <div className="text-xs text-[#4A5951]">{t.bookingModal.licenceRef}</div>
-                      <div className="font-mono-num text-xs text-[#111C16] mt-1">
-                        {activeService.licenceInfo}
+                      <div className="text-xs text-[#4A5951]">{xt.additionalChargesLabel}</div>
+                      <div className="font-medium text-[#111C16] mt-0.5">
+                        {activeService.additionalCharges}
                       </div>
                     </div>
                   )}
@@ -916,17 +1087,39 @@ export function MarketplaceView({
                   <div className="flex items-baseline justify-between pb-3 border-b border-[#E2E8E4]">
                     <div>
                       <span className="font-mono-num text-2xl font-bold text-[#111C16]">
-                        ₹{activeService.price.toLocaleString('en-IN')}
+                        ₹{activeUnitPrice.toLocaleString('en-IN')}
                       </span>
-                      <span className="text-xs text-[#4A5951]">
-                        {' '}
-                        / {getUnitLabel(activeService.priceUnit)}
-                      </span>
+                      <span className="text-xs text-[#4A5951]"> / {getUnitLabel(selectedRateUnit)}</span>
                     </div>
                     <span className="text-xs font-medium text-emerald-800">
                       {activeService.isAvailable ? t.marketplace.available : t.marketplace.busy}
                     </span>
                   </div>
+
+                  {rateOptionsForActive.length > 1 && (
+                    <div>
+                      <label className="block text-xs font-medium text-[#111C16] mb-1.5">
+                        {xt.selectRateUnitLabel}
+                      </label>
+                      <div className="grid grid-cols-3 gap-1.5">
+                        {rateOptionsForActive.map((opt) => (
+                          <button
+                            key={opt.unit}
+                            type="button"
+                            onClick={() => setSelectedRateUnit(opt.unit)}
+                            className={`px-2 py-2 rounded-lg border text-xs font-semibold cursor-pointer ${
+                              selectedRateUnit === opt.unit
+                                ? 'border-emerald-700 bg-emerald-50 text-emerald-950'
+                                : 'border-[#E2E8E4] bg-white text-[#4A5951]'
+                            }`}
+                          >
+                            <div>₹{opt.price.toLocaleString('en-IN')}</div>
+                            <div className="text-[10px] font-normal">/ {getUnitLabel(opt.unit)}</div>
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                  )}
 
                   {bookingBanner && (
                     <div className="p-3 bg-emerald-50 border border-emerald-700/30 rounded-lg text-xs text-emerald-900 font-medium space-y-2">
@@ -984,7 +1177,6 @@ export function MarketplaceView({
                             const h = Math.min(12, Math.max(1, parseInt(timeHour, 10) || 7));
                             setTimeHour(String(h).padStart(2, '0'));
                           }}
-                          placeholder="07"
                           className="w-full px-3 py-2.5 bg-white border border-[#E2E8E4] rounded-lg text-sm text-center font-mono-num"
                         />
                         <span className="font-bold text-[#4A5951]">:</span>
@@ -1000,7 +1192,6 @@ export function MarketplaceView({
                             const m = Math.min(59, Math.max(0, parseInt(timeMinute, 10) || 0));
                             setTimeMinute(String(m).padStart(2, '0'));
                           }}
-                          placeholder="00"
                           className="w-full px-3 py-2.5 bg-white border border-[#E2E8E4] rounded-lg text-sm text-center font-mono-num"
                         />
                       </div>
@@ -1024,10 +1215,55 @@ export function MarketplaceView({
                     </div>
                   </div>
 
-                  <div>
-                    <label className="block text-xs font-medium text-[#111C16] mb-1">
-                      {t.bookingModal.farmLocation}
-                    </label>
+                  {/* Zepto-style Saved Farm / Land Address Picker + Optional GPS Pin */}
+                  <div className="space-y-2.5">
+                    <div className="flex items-center justify-between gap-2">
+                      <label className="block text-xs font-medium text-[#111C16]">
+                        {t.bookingModal.farmLocation}
+                      </label>
+                      <button
+                        type="button"
+                        onClick={() => onOpenAddressBook('add')}
+                        className="inline-flex items-center gap-1 text-xs font-semibold text-emerald-800 hover:underline cursor-pointer"
+                      >
+                        <Plus className="w-3.5 h-3.5" />
+                        <span>{xt.addFarmAddressBtn}</span>
+                      </button>
+                    </div>
+
+                    {farmerAddresses.length > 0 && (
+                      <div className="space-y-1.5 max-h-40 overflow-y-auto pr-0.5">
+                        {farmerAddresses.map((addr) => {
+                          const selected = selectedBookingAddressId === addr.id;
+                          return (
+                            <button
+                              key={addr.id}
+                              type="button"
+                              onClick={() => handleSelectBookingAddressCard(addr)}
+                              className={`w-full text-left p-2.5 rounded-lg border transition-colors cursor-pointer ${
+                                selected
+                                  ? 'border-emerald-700 bg-emerald-50 ring-1 ring-emerald-700'
+                                  : 'border-[#E2E8E4] bg-white hover:bg-slate-50'
+                              }`}
+                            >
+                              <div className="flex items-center justify-between gap-2">
+                                <span className="text-xs font-bold text-[#111C16]">{addr.label}</span>
+                                {selected && <Check className="w-3.5 h-3.5 text-emerald-700 shrink-0" />}
+                              </div>
+                              <p className="text-[11px] text-[#4A5951] mt-0.5 line-clamp-2">
+                                {formatSavedAddress(addr)}
+                              </p>
+                              {addr.landAreaNote && (
+                                <p className="text-[10px] font-medium text-emerald-800 mt-0.5">
+                                  {addr.landAreaNote}
+                                </p>
+                              )}
+                            </button>
+                          );
+                        })}
+                      </div>
+                    )}
+
                     <input
                       type="text"
                       required
@@ -1035,14 +1271,35 @@ export function MarketplaceView({
                       maxLength={200}
                       value={serviceLocation}
                       onChange={(e) => setServiceLocation(e.target.value)}
-                      placeholder="Village, taluk, or landmark"
+                      placeholder="Survey no., village, taluk, or landmark"
                       className="w-full px-3 py-2.5 bg-white border border-[#E2E8E4] rounded-lg text-sm"
                     />
+
+                    <div className="flex items-center justify-between gap-2">
+                      <button
+                        type="button"
+                        disabled={capturingGps}
+                        onClick={handleCaptureBookingGps}
+                        className="inline-flex items-center gap-1 text-xs font-semibold text-emerald-800 hover:underline cursor-pointer"
+                      >
+                        <LocateFixed className="w-3.5 h-3.5" />
+                        <span>{capturingGps ? '...' : xt.useMyFieldLocationBtn}</span>
+                      </button>
+                      {typeof farmerLat === 'number' && typeof farmerLng === 'number' && (
+                        <span className="text-[11px] font-mono-num text-[#4A5951]">
+                          {farmerLat.toFixed(4)}, {farmerLng.toFixed(4)}
+                        </span>
+                      )}
+                    </div>
+
+                    {gpsLocationMsg && (
+                      <p className="text-[11px] font-medium text-emerald-800">{gpsLocationMsg}</p>
+                    )}
                   </div>
 
                   <div>
                     <label className="block text-xs font-medium text-[#111C16] mb-1">
-                      {t.bookingModal.quantity} ({getUnitLabel(activeService.priceUnit)})
+                      {xt.durationAreaLabel} ({getUnitLabel(selectedRateUnit)})
                     </label>
                     <div className="flex items-center gap-2">
                       <button
@@ -1059,15 +1316,11 @@ export function MarketplaceView({
                         pattern="[0-9]*"
                         required
                         value={quantityText}
-                        onChange={(e) => {
-                          const digits = e.target.value.replace(/[^0-9]/g, '');
-                          setQuantityText(digits);
-                        }}
+                        onChange={(e) => setQuantityText(e.target.value.replace(/[^0-9]/g, ''))}
                         onBlur={() => {
                           const normalized = Math.min(500, Math.max(1, parseInt(quantityText, 10) || 1));
                           setQuantityText(String(normalized));
                         }}
-                        placeholder="1"
                         className="w-full px-3 py-2.5 bg-white border border-[#E2E8E4] rounded-lg text-sm text-center font-mono-num"
                       />
                       <button
@@ -1131,11 +1384,27 @@ export function MarketplaceView({
                       </div>
                     </div>
 
-                    <div className="flex items-center justify-between text-sm font-semibold text-[#111C16] pt-1">
-                      <span>{t.bookingModal.estimatedTotal}</span>
-                      <span className="font-mono-num text-lg">
-                        ₹{(activeService.price * parsedQuantity).toLocaleString('en-IN')}
-                      </span>
+                    {/* Booking Summary Card */}
+                    <div className="bg-white border border-[#E2E8E4] rounded-lg p-3 space-y-1.5 text-xs">
+                      <div className="font-bold text-[#111C16]">{xt.bookingSummaryTitle}</div>
+                      <div className="flex justify-between text-[#4A5951]">
+                        <span>{getSimpleCardTitle(activeService)}</span>
+                        <span className="font-mono-num">
+                          {parsedQuantity} × ₹{activeUnitPrice.toLocaleString('en-IN')} / {getUnitLabel(selectedRateUnit)}
+                        </span>
+                      </div>
+                      <div className="flex justify-between text-[#4A5951]">
+                        <span>{t.bookingModal.farmLocation}</span>
+                        <span className="truncate max-w-[180px] text-right font-medium text-[#111C16]">
+                          {serviceLocation}
+                        </span>
+                      </div>
+                      <div className="flex items-center justify-between text-sm font-bold text-[#111C16] pt-1.5 border-t border-[#E2E8E4]">
+                        <span>{t.bookingModal.estimatedTotal}</span>
+                        <span className="font-mono-num text-base text-emerald-800">
+                          ₹{(activeUnitPrice * parsedQuantity).toLocaleString('en-IN')}
+                        </span>
+                      </div>
                     </div>
                   </div>
 
@@ -1181,6 +1450,11 @@ export function MarketplaceView({
             <p className="text-xs text-[#4A5951]">
               {getSimpleCardTitle(reportTarget)} ({reportTarget.providerName})
             </p>
+            {reportError && (
+              <div role="alert" className="p-2.5 bg-red-50 border border-red-200 rounded-lg text-xs text-red-800">
+                {reportError}
+              </div>
+            )}
             <textarea
               required
               minLength={5}
@@ -1194,7 +1468,10 @@ export function MarketplaceView({
             <div className="flex justify-end gap-2">
               <button
                 type="button"
-                onClick={() => setReportTarget(null)}
+                onClick={() => {
+                  setReportTarget(null);
+                  setReportError(null);
+                }}
                 className="px-3.5 py-2 text-xs font-medium border border-[#E2E8E4] rounded-lg"
               >
                 Cancel

@@ -52,6 +52,7 @@ export function AdminConsoleView({
   const [tab, setTab] = useState<AdminTab>('providers');
   const [busyId, setBusyId] = useState<string | null>(null);
   const [seeding, setSeeding] = useState(false);
+  const [adminError, setAdminError] = useState<string | null>(null);
 
   const [newCatName, setNewCatName] = useState('');
   const [newCatDesc, setNewCatDesc] = useState('');
@@ -64,29 +65,42 @@ export function AdminConsoleView({
     .filter((b) => b.status !== 'cancelled' && b.status !== 'rejected')
     .reduce((sum, b) => sum + b.totalAmount, 0);
 
-  const handleVerify = async (u: UserProfile, status: VerificationStatus) => {
-    setBusyId(u.uid);
+  const runAdminAction = async (id: string, fn: () => Promise<void>) => {
+    setBusyId(id);
+    setAdminError(null);
     try {
-      await onVerifyProvider(u, status);
+      await fn();
+    } catch (err) {
+      setAdminError(err instanceof Error ? err.message : 'Unable to complete admin action.');
     } finally {
       setBusyId(null);
     }
   };
 
+  const handleVerify = async (u: UserProfile, status: VerificationStatus) => {
+    await runAdminAction(u.uid, () => onVerifyProvider(u, status));
+  };
+
   const handleCreateCategory = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!newCatName.trim()) return;
+    const cleanName = newCatName.trim();
+    if (cleanName.length < 2) {
+      setAdminError('Category name must be at least 2 characters.');
+      return;
+    }
     setBusyId('new_cat');
+    setAdminError(null);
     try {
-      const slug = newCatName
+      const rawSlug = cleanName
         .toLowerCase()
         .replace(/[^a-z0-9]+/g, '_')
         .replace(/^_|_$/g, '');
+      const slug = rawSlug.length >= 2 ? rawSlug : `cat_${Date.now().toString(36)}`;
       await onSaveCategory({
         id: slug,
-        name: newCatName.trim(),
+        name: cleanName,
         slug,
-        description: newCatDesc.trim() || `${newCatName.trim()} agricultural services.`,
+        description: newCatDesc.trim() || `${cleanName} agricultural services.`,
         iconKey: 'tractor',
         isActive: true,
         sortOrder: categories.length + 1,
@@ -94,6 +108,8 @@ export function AdminConsoleView({
       });
       setNewCatName('');
       setNewCatDesc('');
+    } catch (err) {
+      setAdminError(err instanceof Error ? err.message : 'Unable to create category.');
     } finally {
       setBusyId(null);
     }
@@ -101,8 +117,11 @@ export function AdminConsoleView({
 
   const handleSeed = async () => {
     setSeeding(true);
+    setAdminError(null);
     try {
       await onSeedCatalog();
+    } catch (err) {
+      setAdminError(err instanceof Error ? err.message : 'Unable to sync catalog.');
     } finally {
       setSeeding(false);
     }
@@ -127,6 +146,12 @@ export function AdminConsoleView({
           {seeding ? 'Syncing Starter Catalog...' : 'Sync 14 Categories & Starter Listings'}
         </button>
       </div>
+
+      {adminError && (
+        <div role="alert" className="p-3 bg-red-50 border border-red-200 rounded-xl text-xs text-red-800">
+          {adminError}
+        </div>
+      )}
 
       {/* KPI Summary Strip */}
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
@@ -328,19 +353,22 @@ export function AdminConsoleView({
                     <td className="py-3 px-4 text-right">
                       <button
                         type="button"
+                        disabled={busyId === cat.id}
                         onClick={() =>
-                          onSaveCategory({
-                            id: cat.id,
-                            name: cat.name,
-                            slug: cat.slug,
-                            description: cat.description,
-                            iconKey: cat.iconKey,
-                            isActive: !cat.isActive,
-                            sortOrder: cat.sortOrder,
-                            isNew: false,
-                          })
+                          void runAdminAction(cat.id, () =>
+                            onSaveCategory({
+                              id: cat.id,
+                              name: cat.name,
+                              slug: cat.slug,
+                              description: cat.description,
+                              iconKey: cat.iconKey,
+                              isActive: !cat.isActive,
+                              sortOrder: cat.sortOrder,
+                              isNew: false,
+                            }),
+                          )
                         }
-                        className="px-3 py-1 text-xs font-medium border border-[#E2E8E4] rounded-md hover:bg-slate-50 cursor-pointer"
+                        className="px-3 py-1 text-xs font-medium border border-[#E2E8E4] rounded-md hover:bg-slate-50 cursor-pointer disabled:opacity-50"
                       >
                         {cat.isActive ? 'Deactivate' : 'Activate'}
                       </button>
@@ -382,8 +410,11 @@ export function AdminConsoleView({
                   <td className="py-3 px-4 text-right">
                     <button
                       type="button"
-                      onClick={() => onToggleServiceActive(svc.id, !svc.isActive)}
-                      className="px-3 py-1 text-xs font-medium border border-[#E2E8E4] rounded-md hover:bg-slate-50 cursor-pointer"
+                      disabled={busyId === svc.id}
+                      onClick={() =>
+                        void runAdminAction(svc.id, () => onToggleServiceActive(svc.id, !svc.isActive))
+                      }
+                      className="px-3 py-1 text-xs font-medium border border-[#E2E8E4] rounded-md hover:bg-slate-50 cursor-pointer disabled:opacity-50"
                     >
                       {svc.isActive ? 'Suspend' : 'Restore'}
                     </button>
@@ -436,30 +467,16 @@ export function AdminConsoleView({
                           <button
                             type="button"
                             disabled={busyId === b.id}
-                            onClick={async () => {
-                              setBusyId(b.id);
-                              try {
-                                await onUpdateBookingStatus(b, 'accepted');
-                              } finally {
-                                setBusyId(null);
-                              }
-                            }}
-                            className="px-2.5 py-1 text-xs font-medium bg-emerald-700 text-white rounded-md hover:bg-emerald-800 cursor-pointer"
+                            onClick={() => void runAdminAction(b.id, () => onUpdateBookingStatus(b, 'accepted'))}
+                            className="px-2.5 py-1 text-xs font-medium bg-emerald-700 text-white rounded-md hover:bg-emerald-800 cursor-pointer disabled:opacity-50"
                           >
                             Accept
                           </button>
                           <button
                             type="button"
                             disabled={busyId === b.id}
-                            onClick={async () => {
-                              setBusyId(b.id);
-                              try {
-                                await onUpdateBookingStatus(b, 'rejected');
-                              } finally {
-                                setBusyId(null);
-                              }
-                            }}
-                            className="px-2.5 py-1 text-xs font-medium border border-[#E2E8E4] text-red-700 rounded-md hover:bg-red-50 cursor-pointer"
+                            onClick={() => void runAdminAction(b.id, () => onUpdateBookingStatus(b, 'rejected'))}
+                            className="px-2.5 py-1 text-xs font-medium border border-[#E2E8E4] text-red-700 rounded-md hover:bg-red-50 cursor-pointer disabled:opacity-50"
                           >
                             Decline
                           </button>
@@ -469,15 +486,8 @@ export function AdminConsoleView({
                         <button
                           type="button"
                           disabled={busyId === b.id}
-                          onClick={async () => {
-                            setBusyId(b.id);
-                            try {
-                              await onUpdateBookingStatus(b, 'active');
-                            } finally {
-                              setBusyId(null);
-                            }
-                          }}
-                          className="px-2.5 py-1 text-xs font-medium bg-emerald-700 text-white rounded-md hover:bg-emerald-800 cursor-pointer"
+                          onClick={() => void runAdminAction(b.id, () => onUpdateBookingStatus(b, 'active'))}
+                          className="px-2.5 py-1 text-xs font-medium bg-emerald-700 text-white rounded-md hover:bg-emerald-800 cursor-pointer disabled:opacity-50"
                         >
                           Start Work
                         </button>
@@ -486,15 +496,8 @@ export function AdminConsoleView({
                         <button
                           type="button"
                           disabled={busyId === b.id}
-                          onClick={async () => {
-                            setBusyId(b.id);
-                            try {
-                              await onUpdateBookingStatus(b, 'completed');
-                            } finally {
-                              setBusyId(null);
-                            }
-                          }}
-                          className="px-2.5 py-1 text-xs font-medium bg-[#111C16] text-white rounded-md hover:bg-slate-800 cursor-pointer"
+                          onClick={() => void runAdminAction(b.id, () => onUpdateBookingStatus(b, 'completed'))}
+                          className="px-2.5 py-1 text-xs font-medium bg-[#111C16] text-white rounded-md hover:bg-slate-800 cursor-pointer disabled:opacity-50"
                         >
                           Complete
                         </button>
@@ -544,19 +547,25 @@ export function AdminConsoleView({
                     />
                     <button
                       type="button"
+                      disabled={busyId === rpt.id}
                       onClick={() =>
-                        onResolveReport(rpt.id, 'resolved', noteDrafts[rpt.id] || 'Resolved by admin')
+                        void runAdminAction(rpt.id, () =>
+                          onResolveReport(rpt.id, 'resolved', noteDrafts[rpt.id] || 'Resolved by admin'),
+                        )
                       }
-                      className="px-3.5 py-1.5 text-xs font-medium bg-emerald-700 text-white rounded-lg hover:bg-emerald-800 cursor-pointer"
+                      className="px-3.5 py-1.5 text-xs font-medium bg-emerald-700 text-white rounded-lg hover:bg-emerald-800 cursor-pointer disabled:opacity-50"
                     >
                       Mark Resolved
                     </button>
                     <button
                       type="button"
+                      disabled={busyId === rpt.id}
                       onClick={() =>
-                        onResolveReport(rpt.id, 'dismissed', noteDrafts[rpt.id] || 'Dismissed')
+                        void runAdminAction(rpt.id, () =>
+                          onResolveReport(rpt.id, 'dismissed', noteDrafts[rpt.id] || 'Dismissed'),
+                        )
                       }
-                      className="px-3.5 py-1.5 text-xs font-medium border border-[#E2E8E4] rounded-lg hover:bg-slate-50 cursor-pointer"
+                      className="px-3.5 py-1.5 text-xs font-medium border border-[#E2E8E4] rounded-lg hover:bg-slate-50 cursor-pointer disabled:opacity-50"
                     >
                       Dismiss
                     </button>

@@ -6,21 +6,32 @@ import {
   LocateFixed,
   Map as MapIcon,
   MapPin,
+  Phone,
   Star,
+  Tractor,
+  UserCheck,
   X,
   XCircle,
 } from 'lucide-react';
+import { EXTRA_TRANSLATIONS } from '../data/extraTranslations';
 import { TranslationBundle } from '../data/i18n';
 import {
   getHubCoordsForLocation,
   subscribeToBookingTracking,
   updateFarmerTrackingLocation,
 } from '../services/firestoreService';
-import { Booking, BookingStatus, LiveTracking, ServiceListing } from '../types/marketplace';
+import {
+  Booking,
+  BookingStatus,
+  LiveTracking,
+  PreferredLanguage,
+  ServiceListing,
+} from '../types/marketplace';
 import { BookingLiveTrackerMap } from './LiveTrackingMap';
 
 interface FarmerBookingsViewProps {
   t: TranslationBundle;
+  language: PreferredLanguage;
   bookings: Booking[];
   services: ServiceListing[];
   farmerFallbackLat: number;
@@ -28,12 +39,14 @@ interface FarmerBookingsViewProps {
   onCancelBooking: (booking: Booking) => Promise<void>;
   onSubmitReview: (booking: Booking, rating: number, comment: string) => Promise<void>;
   onBrowseMarketplace: () => void;
+  onLoadDemoData?: () => Promise<void>;
 }
 
 type BookingTab = 'active' | 'completed' | 'cancelled';
 
 export function FarmerBookingsView({
   t,
+  language,
   bookings,
   services,
   farmerFallbackLat,
@@ -41,9 +54,12 @@ export function FarmerBookingsView({
   onCancelBooking,
   onSubmitReview,
   onBrowseMarketplace,
+  onLoadDemoData,
 }: FarmerBookingsViewProps) {
+  const xt = EXTRA_TRANSLATIONS[language];
   const [tab, setTab] = useState<BookingTab>('active');
   const [busyId, setBusyId] = useState<string | null>(null);
+  const [loadingDemo, setLoadingDemo] = useState(false);
   const [actionError, setActionError] = useState<string | null>(null);
 
   const [expandedMapIds, setExpandedMapIds] = useState<Record<string, boolean>>({});
@@ -72,7 +88,6 @@ export function FarmerBookingsView({
     [grouped.active],
   );
 
-  // Subscribe to real-time live provider tracking for accepted/active bookings
   useEffect(() => {
     if (trackableBookings.length === 0) return;
     const unsubs = trackableBookings.map((b) =>
@@ -117,13 +132,27 @@ export function FarmerBookingsView({
     }
   };
 
+  const handleTriggerDemoData = async () => {
+    if (!onLoadDemoData || loadingDemo) return;
+    setLoadingDemo(true);
+    setActionError(null);
+    try {
+      await onLoadDemoData();
+      setTab('active');
+    } catch (err) {
+      setActionError(err instanceof Error ? err.message : 'Unable to load demo bookings.');
+    } finally {
+      setLoadingDemo(false);
+    }
+  };
+
   const handleReviewSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!reviewTarget) return;
     setBusyId(reviewTarget.id);
     setReviewError(null);
     try {
-      await onSubmitReview(reviewTarget, rating, comment);
+      await onSubmitReview(reviewTarget, rating, comment.trim());
       setReviewTarget(null);
       setComment('');
       setRating(5);
@@ -137,8 +166,8 @@ export function FarmerBookingsView({
   const getFallbackTrackingCoords = (b: Booking) => {
     const matchedSvc = services.find((s) => s.id === b.serviceId);
     const hubCoords = getHubCoordsForLocation(b.serviceLocation);
-    const baseFarmerLat = hubCoords.lat || farmerFallbackLat;
-    const baseFarmerLng = hubCoords.lng || farmerFallbackLng;
+    const baseFarmerLat = Number.isFinite(b.farmerLat) ? (b.farmerLat as number) : hubCoords.lat || farmerFallbackLat;
+    const baseFarmerLng = Number.isFinite(b.farmerLng) ? (b.farmerLng as number) : hubCoords.lng || farmerFallbackLng;
     const baseProviderLat = matchedSvc?.lat ?? baseFarmerLat + 0.035;
     const baseProviderLng = matchedSvc?.lng ?? baseFarmerLng + 0.035;
     const sameSpot =
@@ -201,9 +230,7 @@ export function FarmerBookingsView({
         {steps.map((st, i) => (
           <div key={st.idx} className="flex items-center gap-2">
             <span
-              className={`font-medium ${
-                step >= st.idx ? 'text-emerald-800' : 'text-[#4A5951]/60'
-              }`}
+              className={`font-medium ${step >= st.idx ? 'text-emerald-800' : 'text-[#4A5951]/60'}`}
             >
               {st.idx}. {st.label}
             </span>
@@ -233,9 +260,7 @@ export function FarmerBookingsView({
               type="button"
               onClick={() => setTab(key)}
               className={`px-3.5 py-2 text-xs font-medium rounded-md transition-colors whitespace-nowrap cursor-pointer ${
-                tab === key
-                  ? 'bg-emerald-700 text-white'
-                  : 'text-[#4A5951] hover:text-[#111C16]'
+                tab === key ? 'bg-emerald-700 text-white' : 'text-[#4A5951] hover:text-[#111C16]'
               }`}
             >
               <span>{t.bookingsView[key]}</span>{' '}
@@ -252,9 +277,7 @@ export function FarmerBookingsView({
             <div className="text-sm font-bold text-emerald-950">
               {t.bookingsView.readyToRateTitle} ({unreviewedCompleted.length})
             </div>
-            <p className="text-xs text-emerald-900 mt-0.5">
-              {t.bookingsView.readyToRateHint}
-            </p>
+            <p className="text-xs text-emerald-900 mt-0.5">{t.bookingsView.readyToRateHint}</p>
           </div>
           <button
             type="button"
@@ -284,13 +307,26 @@ export function FarmerBookingsView({
         <div className="bg-white border border-[#E2E8E4] rounded-xl p-12 text-center">
           <p className="text-base font-semibold text-[#111C16]">{t.bookingsView.noBookings}</p>
           <p className="text-sm text-[#4A5951] mt-1">{t.bookingsView.noBookingsHint}</p>
-          <button
-            type="button"
-            onClick={onBrowseMarketplace}
-            className="mt-4 px-5 py-2.5 text-sm font-medium bg-emerald-700 text-white rounded-lg hover:bg-emerald-800 cursor-pointer"
-          >
-            {t.bookingsView.browseServices}
-          </button>
+          <div className="mt-4 flex flex-wrap items-center justify-center gap-3">
+            <button
+              type="button"
+              onClick={onBrowseMarketplace}
+              className="px-5 py-2.5 text-sm font-medium bg-emerald-700 text-white rounded-lg hover:bg-emerald-800 cursor-pointer"
+            >
+              {t.bookingsView.browseServices}
+            </button>
+            {onLoadDemoData && (
+              <button
+                type="button"
+                disabled={loadingDemo}
+                onClick={() => void handleTriggerDemoData()}
+                className="inline-flex items-center gap-1.5 px-5 py-2.5 text-sm font-medium bg-emerald-50 border border-emerald-700/30 text-emerald-900 rounded-lg hover:bg-emerald-100 disabled:opacity-50 cursor-pointer"
+              >
+                <Tractor className="w-4 h-4 text-emerald-700" />
+                <span>{loadingDemo ? xt.loadingDemoData : xt.loadDemoDataBtn}</span>
+              </button>
+            )}
+          </div>
         </div>
       ) : (
         <div className="space-y-4">
@@ -299,6 +335,8 @@ export function FarmerBookingsView({
             const StatusIcon = meta.icon;
             const canCancel = b.status === 'pending' || b.status === 'accepted';
             const canTrack = b.status === 'accepted' || b.status === 'active';
+            const showProviderDetails =
+              b.status === 'accepted' || b.status === 'active' || b.status === 'completed';
             const canReview = b.status === 'completed' && !b.hasReview;
             const unitLabel = t.priceUnits[b.priceUnit as keyof typeof t.priceUnits] ?? b.priceUnit;
 
@@ -324,13 +362,21 @@ export function FarmerBookingsView({
                       </span>
                       <span aria-hidden="true" className="text-[#4A5951]">·</span>
                       <span className="text-[#4A5951]">{b.categoryName}</span>
+                      <span aria-hidden="true" className="text-[#4A5951]">·</span>
+                      <span className="font-mono-num text-[#4A5951]">
+                        {xt.bookingIdLabel}: {b.id}
+                      </span>
                     </div>
 
                     <h2 className="text-base font-semibold text-[#111C16]">{b.serviceTitle}</h2>
+                    {b.equipmentDetails && (
+                      <p className="text-xs text-[#4A5951]">{b.equipmentDetails}</p>
+                    )}
 
                     <div className="flex flex-wrap items-center gap-4 text-xs text-[#4A5951]">
                       <span>
-                        {t.bookingModal.provider}: <strong className="text-[#111C16]">{b.providerName}</strong>
+                        {t.bookingModal.provider}:{' '}
+                        <strong className="text-[#111C16]">{b.providerName}</strong>
                       </span>
                       <span className="inline-flex items-center gap-1">
                         <Calendar className="w-3.5 h-3.5" />
@@ -340,8 +386,19 @@ export function FarmerBookingsView({
                       <span className="inline-flex items-center gap-1">
                         <MapPin className="w-3.5 h-3.5" />
                         <span>{b.serviceLocation}</span>
+                        {typeof b.farmerLat === 'number' && typeof b.farmerLng === 'number' && (
+                          <span className="font-mono-num text-emerald-800">
+                            ({b.farmerLat.toFixed(4)}, {b.farmerLng.toFixed(4)})
+                          </span>
+                        )}
                       </span>
                     </div>
+
+                    {b.status === 'rejected' && b.rejectionReason && (
+                      <p className="text-xs font-medium text-red-700">
+                        {xt.rejectedReasonPrefix}: {b.rejectionReason}
+                      </p>
+                    )}
 
                     {renderProgress(meta.step)}
                   </div>
@@ -410,6 +467,46 @@ export function FarmerBookingsView({
                     </div>
                   </div>
                 </div>
+
+                {/* Assigned Service Provider Confirmation & Contact Details (Module 9) */}
+                {showProviderDetails && (
+                  <div className="bg-[#F7F9F7] border border-[#E2E8E4] rounded-xl p-4 flex flex-wrap items-center justify-between gap-4">
+                    <div className="flex items-center gap-3">
+                      {b.providerPhotoUrl ? (
+                        <img
+                          src={b.providerPhotoUrl}
+                          alt={b.providerName}
+                          referrerPolicy="no-referrer"
+                          className="w-11 h-11 rounded-full object-cover border border-[#E2E8E4]"
+                        />
+                      ) : (
+                        <div className="w-11 h-11 rounded-full bg-emerald-700 text-white font-bold text-sm flex items-center justify-center shrink-0">
+                          {b.providerName.slice(0, 2).toUpperCase()}
+                        </div>
+                      )}
+                      <div>
+                        <div className="flex items-center gap-1.5 text-[11px] font-semibold text-emerald-800">
+                          <UserCheck className="w-3.5 h-3.5" />
+                          <span>{xt.providerContactTitle}</span>
+                        </div>
+                        <div className="text-sm font-bold text-[#111C16]">{b.providerName}</div>
+                        <div className="text-xs text-[#4A5951] font-mono-num">
+                          {b.providerPhone || t.profileModal.notProvided}
+                        </div>
+                      </div>
+                    </div>
+
+                    {b.providerPhone && (
+                      <a
+                        href={`tel:${b.providerPhone.replace(/\s+/g, '')}`}
+                        className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold bg-white border border-emerald-700/30 text-emerald-900 rounded-lg hover:bg-emerald-50"
+                      >
+                        <Phone className="w-3.5 h-3.5 text-emerald-700" />
+                        <span>{xt.callProvider}</span>
+                      </a>
+                    )}
+                  </div>
+                )}
 
                 {/* Live Google Map Provider Tracker */}
                 {canTrack && isMapOpen && (

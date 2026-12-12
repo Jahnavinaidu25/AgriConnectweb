@@ -2,13 +2,21 @@
   "entities": {
     "UserProfile": {
       "title": "UserProfile",
-      "description": "Public and role profile for a Farmer or Service Provider",
+      "description": "Public and role-separated profile for a Farmer or Service Provider (non-PII)",
       "type": "object",
       "properties": {
         "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
         "displayName": { "type": "string", "minLength": 1, "maxLength": 100 },
         "photoUrl": { "type": "string", "maxLength": 500 },
         "role": { "type": "string", "enum": ["farmer", "provider"] },
+        "allowedRoles": { "type": "array", "description": "Authorized dashboard roles for this account (1 to 2 items: farmer, provider)" },
+        "farmerDisplayName": { "type": "string", "maxLength": 100 },
+        "farmerLocation": { "type": "string", "maxLength": 120 },
+        "farmerDistrict": { "type": "string", "maxLength": 80 },
+        "providerDisplayName": { "type": "string", "maxLength": 100 },
+        "providerPhotoUrl": { "type": "string", "maxLength": 500 },
+        "providerLocation": { "type": "string", "maxLength": 120 },
+        "providerDistrict": { "type": "string", "maxLength": 80 },
         "location": { "type": "string", "minLength": 1, "maxLength": 120 },
         "district": { "type": "string", "minLength": 1, "maxLength": 80 },
         "preferredLanguage": { "type": "string", "enum": ["English", "Kannada", "Hindi", "Telugu"] },
@@ -29,10 +37,35 @@
         "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
         "email": { "type": "string", "maxLength": 120 },
         "phone": { "type": "string", "maxLength": 24 },
+        "providerPhone": { "type": "string", "maxLength": 24 },
         "address": { "type": "string", "maxLength": 240 },
         "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["uid", "email", "phone", "address", "updatedAt"]
+    },
+    "SavedAddress": {
+      "title": "SavedAddress",
+      "description": "Structured farm/land address (for farmers) or service base address (for providers)",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "roleType": { "type": "string", "enum": ["farmer", "provider"] },
+        "label": { "type": "string", "minLength": 1, "maxLength": 60 },
+        "surveyOrHouseNo": { "type": "string", "maxLength": 80 },
+        "village": { "type": "string", "minLength": 2, "maxLength": 100 },
+        "taluk": { "type": "string", "maxLength": 80 },
+        "district": { "type": "string", "minLength": 2, "maxLength": 80 },
+        "pincode": { "type": "string", "maxLength": 12 },
+        "landmark": { "type": "string", "maxLength": 120 },
+        "landAreaNote": { "type": "string", "maxLength": 120 },
+        "lat": { "type": "number" },
+        "lng": { "type": "number" },
+        "isDefault": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "uid", "roleType", "label", "surveyOrHouseNo", "village", "taluk", "district", "pincode", "landmark", "landAreaNote", "lat", "lng", "isDefault", "createdAt", "updatedAt"]
     },
     "AdminMarker": {
       "title": "AdminMarker",
@@ -63,28 +96,39 @@
     },
     "ServiceListing": {
       "title": "ServiceListing",
-      "description": "Agricultural machinery, equipment, or labour listing offered by a service provider",
+      "description": "Agricultural tractor, equipment, or service listing offered by a service provider",
       "type": "object",
       "properties": {
         "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
         "providerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
         "providerName": { "type": "string", "minLength": 1, "maxLength": 100 },
         "providerVerified": { "type": "boolean" },
+        "listingType": { "type": "string", "enum": ["tractor", "service"] },
         "categoryId": { "type": "string", "minLength": 1, "maxLength": 80, "pattern": "^[a-zA-Z0-9_\\-]+$" },
         "categoryName": { "type": "string", "minLength": 1, "maxLength": 80 },
         "subcategory": { "type": "string", "maxLength": 80 },
         "title": { "type": "string", "minLength": 3, "maxLength": 140 },
+        "brand": { "type": "string", "maxLength": 80 },
+        "horsepower": { "type": "number" },
+        "tractorCategory": { "type": "string", "maxLength": 60 },
         "description": { "type": "string", "minLength": 5, "maxLength": 1000 },
         "price": { "type": "number" },
         "priceUnit": { "type": "string", "enum": ["hour", "acre", "day", "trip", "quintal", "kg", "sample", "fixed"] },
+        "pricePerHour": { "type": "number" },
+        "pricePerAcre": { "type": "number" },
+        "pricePerDay": { "type": "number" },
+        "additionalCharges": { "type": "string", "maxLength": 200 },
         "location": { "type": "string", "minLength": 2, "maxLength": 120 },
         "district": { "type": "string", "minLength": 2, "maxLength": 80 },
         "lat": { "type": "number" },
         "lng": { "type": "number" },
+        "coverageRadiusKm": { "type": "number" },
         "equipmentDetails": { "type": "string", "maxLength": 300 },
         "licenceInfo": { "type": "string", "maxLength": 100 },
         "imageKey": { "type": "string", "maxLength": 200 },
+        "photoUrls": { "type": "array", "description": "Up to 4 bounded equipment or service photo URLs" },
         "isAvailable": { "type": "boolean" },
+        "isDisabled": { "type": "boolean" },
         "isActive": { "type": "boolean" },
         "createdAt": { "type": "string", "format": "date-time" },
         "updatedAt": { "type": "string", "format": "date-time" }
@@ -100,11 +144,16 @@
         "serviceId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
         "serviceTitle": { "type": "string", "minLength": 1, "maxLength": 140 },
         "categoryName": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "equipmentDetails": { "type": "string", "maxLength": 300 },
         "farmerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
         "farmerName": { "type": "string", "minLength": 1, "maxLength": 100 },
         "farmerPhone": { "type": "string", "maxLength": 24 },
+        "farmerLat": { "type": "number" },
+        "farmerLng": { "type": "number" },
         "providerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
         "providerName": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "providerPhone": { "type": "string", "maxLength": 24 },
+        "providerPhotoUrl": { "type": "string", "maxLength": 500 },
         "scheduledDate": { "type": "string", "minLength": 8, "maxLength": 20 },
         "scheduledTime": { "type": "string", "minLength": 2, "maxLength": 30 },
         "serviceLocation": { "type": "string", "minLength": 2, "maxLength": 200 },
@@ -115,6 +164,7 @@
         "paymentStatus": { "type": "string", "enum": ["pending", "paid_test", "refunded"] },
         "paymentRef": { "type": "string", "maxLength": 80 },
         "status": { "type": "string", "enum": ["pending", "accepted", "rejected", "active", "completed", "cancelled"] },
+        "rejectionReason": { "type": "string", "maxLength": 300 },
         "notes": { "type": "string", "maxLength": 500 },
         "hasReview": { "type": "boolean" },
         "responseDeadlineAt": { "type": "string", "maxLength": 40 },
@@ -201,7 +251,11 @@
     },
     "/users/{userId}/private/info": {
       "schema": { "$ref": "#/entities/UserPrivateInfo" },
-      "description": "Private PII (email, phone, street address) strictly isolated to owner and admin"
+      "description": "Private PII (email, phone, providerPhone, street address) strictly isolated to owner and admin"
+    },
+    "/users/{userId}/addresses/{addressId}": {
+      "schema": { "$ref": "#/entities/SavedAddress" },
+      "description": "Saved Zepto-style farm/land addresses (for farmers) and service base addresses (for providers), strictly owner-isolated"
     },
     "/admins/{adminId}": {
       "schema": { "$ref": "#/entities/AdminMarker" },
@@ -213,7 +267,7 @@
     },
     "/services/{serviceId}": {
       "schema": { "$ref": "#/entities/ServiceListing" },
-      "description": "Service provider marketplace listings"
+      "description": "Service provider equipment and service listings"
     },
     "/bookings/{bookingId}": {
       "schema": { "$ref": "#/entities/Booking" },
