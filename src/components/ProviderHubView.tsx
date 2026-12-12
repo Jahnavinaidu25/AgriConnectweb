@@ -407,7 +407,9 @@ export function ProviderHubView({
       <div className="bg-white border border-[#E2E8E4] rounded-xl p-6 flex flex-col lg:flex-row lg:items-center justify-between gap-6">
         <div>
           <div className="text-xs font-semibold text-emerald-800">
-            {t.providerView.hubLabel}
+            {profile
+              ? `${t.marketplace.welcomeBack}, ${profile.displayName} · ${t.providerView.hubLabel}`
+              : t.providerView.hubLabel}
           </div>
           <h1 className="text-2xl font-bold text-[#111C16] mt-1">
             {profile?.businessName || profile?.displayName || t.providerView.hubLabel}

@@ -14,11 +14,15 @@ interface LoginGateViewProps {
   user: User | null;
   existingProfile: UserProfile | null;
   initialPhone?: string;
+  initialRole?: UserRole;
   language: PreferredLanguage;
   onChangeLanguage: (lang: PreferredLanguage) => void;
   t: TranslationBundle;
-  onPhoneOtpVerified: (verifiedPhone: string) => Promise<'entered' | 'needs_onboarding'>;
-  onSignInGoogle: () => Promise<void>;
+  onPhoneOtpVerified: (
+    verifiedPhone: string,
+    selectedRole: UserRole,
+  ) => Promise<'entered' | 'needs_onboarding'>;
+  onSignInGoogle: (selectedRole: UserRole) => Promise<void>;
   onSignOut: () => Promise<void>;
   onCompleteOnboarding: (data: {
     displayName: string;
@@ -53,6 +57,7 @@ export function LoginGateView({
   user,
   existingProfile,
   initialPhone = '',
+  initialRole = 'farmer',
   language,
   onChangeLanguage,
   t,
@@ -69,7 +74,7 @@ export function LoginGateView({
   const [generatedOtp, setGeneratedOtp] = useState('');
   const [otpInput, setOtpInput] = useState('');
 
-  const [role, setRole] = useState<UserRole>('farmer');
+  const [role, setRole] = useState<UserRole>(existingProfile?.role ?? initialRole);
   const [displayName, setDisplayName] = useState(user?.displayName || '');
   const [hubName, setHubName] = useState(LOCATION_HUBS[0].name);
   const [address, setAddress] = useState('');
@@ -116,7 +121,7 @@ export function LoginGateView({
     setVerifyingOtp(true);
     setError(null);
     try {
-      const outcome = await onPhoneOtpVerified(formattedPhone);
+      const outcome = await onPhoneOtpVerified(formattedPhone, role);
       if (outcome === 'needs_onboarding') {
         setStep('role_setup');
       }
@@ -131,7 +136,7 @@ export function LoginGateView({
     setSigningInGoogle(true);
     setError(null);
     try {
-      await onSignInGoogle();
+      await onSignInGoogle(role);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Unable to sign in. Please try again.');
     } finally {
@@ -222,6 +227,52 @@ export function LoginGateView({
                     </div>
                   )}
 
+                  {/* Select Farmer vs Service Provider directly during login */}
+                  <div className="space-y-2">
+                    <label className="block text-xs font-medium text-[#111C16]">
+                      {t.login.loginRolePrompt}
+                    </label>
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                      <button
+                        type="button"
+                        aria-pressed={role === 'farmer'}
+                        onClick={() => setRole('farmer')}
+                        className={`border rounded-xl p-4 text-left transition-colors cursor-pointer space-y-1 ${
+                          role === 'farmer'
+                            ? 'border-emerald-700 bg-emerald-50/70 ring-1 ring-emerald-700'
+                            : 'border-[#E2E8E4] bg-[#F7F9F7] hover:bg-white'
+                        }`}
+                      >
+                        <div className="flex items-center gap-2 text-sm font-bold text-[#111C16]">
+                          <Tractor className="w-4 h-4 text-emerald-700 shrink-0" />
+                          <span>{t.login.farmerTitle}</span>
+                        </div>
+                        <p className="text-xs text-[#4A5951] leading-relaxed">
+                          {t.login.farmerDesc}
+                        </p>
+                      </button>
+
+                      <button
+                        type="button"
+                        aria-pressed={role === 'provider'}
+                        onClick={() => setRole('provider')}
+                        className={`border rounded-xl p-4 text-left transition-colors cursor-pointer space-y-1 ${
+                          role === 'provider'
+                            ? 'border-emerald-700 bg-emerald-50/70 ring-1 ring-emerald-700'
+                            : 'border-[#E2E8E4] bg-[#F7F9F7] hover:bg-white'
+                        }`}
+                      >
+                        <div className="flex items-center gap-2 text-sm font-bold text-[#111C16]">
+                          <Users className="w-4 h-4 text-emerald-700 shrink-0" />
+                          <span>{t.login.providerTitle}</span>
+                        </div>
+                        <p className="text-xs text-[#4A5951] leading-relaxed">
+                          {t.login.providerDesc}
+                        </p>
+                      </button>
+                    </div>
+                  </div>
+
                   <form onSubmit={handleSendOtp} className="space-y-4">
                     <div>
                       <label className="block text-xs font-medium text-[#111C16] mb-1.5">
@@ -253,28 +304,6 @@ export function LoginGateView({
                     </button>
                   </form>
 
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                    <div className="border border-[#E2E8E4] rounded-xl p-4 bg-[#F7F9F7] space-y-1">
-                      <div className="flex items-center gap-2 text-sm font-bold text-[#111C16]">
-                        <Tractor className="w-4 h-4 text-emerald-700" />
-                        <span>{t.login.farmerTitle}</span>
-                      </div>
-                      <p className="text-xs text-[#4A5951] leading-relaxed">
-                        {t.login.farmerDesc}
-                      </p>
-                    </div>
-
-                    <div className="border border-[#E2E8E4] rounded-xl p-4 bg-[#F7F9F7] space-y-1">
-                      <div className="flex items-center gap-2 text-sm font-bold text-[#111C16]">
-                        <Users className="w-4 h-4 text-emerald-700" />
-                        <span>{t.login.providerTitle}</span>
-                      </div>
-                      <p className="text-xs text-[#4A5951] leading-relaxed">
-                        {t.login.providerDesc}
-                      </p>
-                    </div>
-                  </div>
-
                   {!user && (
                     <div className="space-y-3 pt-1">
                       <div className="flex items-center gap-3 text-xs text-[#4A5951]">
@@ -297,25 +326,43 @@ export function LoginGateView({
 
               {activeStep === 'otp' && (
                 <form onSubmit={handleVerifyOtp} className="space-y-5">
-                  <div className="flex items-start justify-between gap-4 pb-4 border-b border-[#E2E8E4]">
+                  <div className="flex flex-wrap items-start justify-between gap-4 pb-4 border-b border-[#E2E8E4]">
                     <div>
                       <p className="text-xs font-semibold text-emerald-800 font-mono-num">
-                        {formattedPhone}
+                        {role === 'provider' ? t.login.providerTitle : t.login.farmerTitle} · {formattedPhone}
                       </p>
                       <h1 className="text-2xl font-bold text-[#111C16] mt-1">
                         {t.login.otpLabel}
                       </h1>
                     </div>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setStep('phone');
-                        setError(null);
-                      }}
-                      className="px-3 py-1.5 text-xs font-medium border border-[#E2E8E4] text-[#4A5951] rounded-lg hover:text-[#111C16] shrink-0 cursor-pointer"
-                    >
-                      {t.login.changePhone}
-                    </button>
+                    <div className="flex items-center gap-2">
+                      <div className="flex items-center p-1 bg-[#F7F9F7] border border-[#E2E8E4] rounded-lg">
+                        {(['farmer', 'provider'] as UserRole[]).map((r) => (
+                          <button
+                            key={r}
+                            type="button"
+                            onClick={() => setRole(r)}
+                            className={`px-2.5 py-1 text-xs font-semibold rounded-md transition-colors cursor-pointer whitespace-nowrap ${
+                              role === r
+                                ? 'bg-emerald-700 text-white'
+                                : 'text-[#4A5951] hover:text-[#111C16]'
+                            }`}
+                          >
+                            {r === 'farmer' ? t.login.farmerTitle : t.login.providerTitle}
+                          </button>
+                        ))}
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setStep('phone');
+                          setError(null);
+                        }}
+                        className="px-3 py-1.5 text-xs font-medium border border-[#E2E8E4] text-[#4A5951] rounded-lg hover:text-[#111C16] shrink-0 cursor-pointer"
+                      >
+                        {t.login.changePhone}
+                      </button>
+                    </div>
                   </div>
 
                   {/* Clear Demo OTP helper box for testing */}

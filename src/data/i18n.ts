@@ -38,6 +38,7 @@ export interface TranslationBundle {
     invalidPhoneError: string;
     invalidOtpError: string;
     orDivider: string;
+    loginRolePrompt: string;
   };
   nav: {
     marketplace: string;
@@ -317,6 +318,7 @@ const EN: TranslationBundle = {
     invalidPhoneError: 'Please enter a valid 10-digit phone number.',
     invalidOtpError: 'Please enter the 6-digit OTP shown above.',
     orDivider: 'or',
+    loginRolePrompt: 'I am logging in as',
   },
   nav: {
     marketplace: 'Farmer',
@@ -329,7 +331,7 @@ const EN: TranslationBundle = {
     listService: 'List a Service',
   },
   marketplace: {
-    welcomeBack: 'Welcome back',
+    welcomeBack: 'Namaste',
     marketplaceSubtitle: 'Agricultural Services Marketplace',
     heroHeadline: 'Find farm machinery and helpers near your field',
     heroBody: 'Compare clear prices and book trusted tractors, harvesters, drones, labour, and cold storage in a few taps.',
@@ -686,6 +688,7 @@ const KN: TranslationBundle = {
     invalidPhoneError: 'ದಯವಿಟ್ಟು ಸರಿಯಾದ 10 ಅಂಕಿಯ ಫೋನ್ ಸಂಖ್ಯೆ ನಮೂದಿಸಿ.',
     invalidOtpError: 'ದಯವಿಟ್ಟು ಮೇಲೆ ತೋರಿಸಿದ 6 ಅಂಕಿಯ OTP ನಮೂದಿಸಿ.',
     orDivider: 'ಅಥವಾ',
+    loginRolePrompt: 'ನಾನು ಲಾಗಿನ್ ಆಗುತ್ತಿರುವುದು',
   },
   nav: {
     marketplace: 'ರೈತ',
@@ -698,7 +701,7 @@ const KN: TranslationBundle = {
     listService: 'ಸೇವೆ ಸೇರಿಸಿ',
   },
   marketplace: {
-    welcomeBack: 'ಸ್ವಾಗತ',
+    welcomeBack: 'ನಮಸ್ತೆ',
     marketplaceSubtitle: 'ಕೃಷಿ ಸೇವಾ ಮಾರುಕಟ್ಟೆ',
     heroHeadline: 'ನಿಮ್ಮ ಹೊಲದ ಹತ್ತಿರದ ಕೃಷಿ ಯಂತ್ರಗಳು ಮತ್ತು ಕಾರ್ಮಿಕರನ್ನು ಹುಡುಕಿ',
     heroBody: 'ದರಗಳನ್ನು ಹೋಲಿಸಿ ಟ್ರ್ಯಾಕ್ಟರ್, ಹಾರ್ವೆಸ್ಟರ್, ಡ್ರೋನ್, ಕೃಷಿ ಕಾರ್ಮಿಕರು ಮತ್ತು ಕೋಲ್ಡ್ ಸ್ಟೋರೇಜ್ ಅನ್ನು ಸುಲಭವಾಗಿ ಬುಕ್ ಮಾಡಿ.',
@@ -1055,6 +1058,7 @@ const HI: TranslationBundle = {
     invalidPhoneError: 'कृपया सही 10 अंकों का मोबाइल नंबर डालें।',
     invalidOtpError: 'कृपया ऊपर दिखाया गया 6 अंकों का OTP डालें।',
     orDivider: 'या',
+    loginRolePrompt: 'मैं इस रूप में लॉगिन कर रहा हूँ',
   },
   nav: {
     marketplace: 'किसान',
@@ -1067,7 +1071,7 @@ const HI: TranslationBundle = {
     listService: 'सेवा जोड़ें',
   },
   marketplace: {
-    welcomeBack: 'स्वागत है',
+    welcomeBack: 'नमस्ते',
     marketplaceSubtitle: 'कृषि सेवा बाज़ार',
     heroHeadline: 'अपने खेत के पास कृषि मशीनें और मज़दूर आसानी से खोजें',
     heroBody: 'सही दाम देखें और ट्रैक्टर, हार्वेस्टर, ड्रोन, खेत मज़दूर और कोल्ड स्टोरेज तुरंत बुक करें।',
@@ -1424,6 +1428,7 @@ const TE: TranslationBundle = {
     invalidPhoneError: 'దయచేసి సరైన 10 అంకెల ఫోన్ నంబర్ నమోదు చేయండి.',
     invalidOtpError: 'దయచేసి పైన చూపిన 6 అంకెల OTP నమోదు చేయండి.',
     orDivider: 'లేదా',
+    loginRolePrompt: 'నేను ఇలా లాగిన్ అవుతున్నాను',
   },
   nav: {
     marketplace: 'రైతు',
@@ -1436,7 +1441,7 @@ const TE: TranslationBundle = {
     listService: 'సేవను జోడించండి',
   },
   marketplace: {
-    welcomeBack: 'స్వాగతం',
+    welcomeBack: 'నమస్తే',
     marketplaceSubtitle: 'వ్యవసాయ సేవల మార్కెట్',
     heroHeadline: 'మీ పొలం దగ్గర వ్యవసాయ యంత్రాలు మరియు కూలీలను కనుగొనండి',
     heroBody: 'ధరలను పోల్చి ట్రాక్టర్, హార్వెస్టర్, డ్రోన్, వ్యవసాయ కూలీలు మరియు కోల్డ్ స్టోరేజ్ సులభంగా బుక్ చేసుకోండి.',

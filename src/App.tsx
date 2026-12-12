@@ -163,11 +163,23 @@ function getStoredActivePhone(): string {
   }
 }
 
+function getStoredPendingLoginRole(): UserRole | null {
+  try {
+    const val = window.sessionStorage.getItem('agriconnect_pending_login_role');
+    return val === 'farmer' || val === 'provider' ? val : null;
+  } catch {
+    return null;
+  }
+}
+
 function AgriConnectApp() {
   const [authReady, setAuthReady] = useState(false);
   const [user, setUser] = useState<User | null>(null);
   const [otpVerified, setOtpVerified] = useState<boolean>(getStoredOtpVerified);
   const [activePhone, setActivePhone] = useState<string>(getStoredActivePhone);
+  const [loginSelectedRole, setLoginSelectedRole] = useState<UserRole>(
+    () => getStoredPendingLoginRole() ?? 'farmer',
+  );
   const [isAdmin, setIsAdmin] = useState(false);
   const [profile, setProfile] = useState<UserProfile | null>(null);
   const [privateInfo, setPrivateInfo] = useState<UserPrivateInfo | null>(null);
@@ -388,7 +400,7 @@ function AgriConnectApp() {
         setAdminReports(rList);
       }
 
-      return userProf;
+      return { profile: userProf, privateInfo: priv };
     },
     [],
   );
@@ -434,16 +446,50 @@ function AgriConnectApp() {
         nextUser.emailVerified,
       );
       setIsAdmin(adminFlag);
-      const userProf = await loadUserWorkspace(nextUser, adminFlag);
+      const { profile: userProf, privateInfo: userPriv } = await loadUserWorkspace(nextUser, adminFlag);
+      const pendingRole = getStoredPendingLoginRole();
+      try {
+        window.sessionStorage.removeItem('agriconnect_pending_login_role');
+      } catch {
+        // ignore
+      }
       if (userProf) {
-        setActiveView(userProf.role === 'provider' ? 'provider' : 'marketplace');
+        const targetRole = pendingRole ?? userProf.role;
+        if (pendingRole && pendingRole !== userProf.role) {
+          const updatedProfile: UserProfile = { ...userProf, role: pendingRole };
+          setProfile(updatedProfile);
+          void saveUserProfile({
+            uid: nextUser.uid,
+            existingProfile: userProf,
+            displayName: userProf.displayName,
+            photoUrl: userProf.photoUrl,
+            role: pendingRole,
+            location: userProf.location,
+            district: userProf.district,
+            preferredLanguage: userProf.preferredLanguage,
+            businessName: userProf.businessName,
+            verificationStatus: userProf.verificationStatus,
+            serviceRadiusKm: userProf.serviceRadiusKm,
+            licenceNumber: userProf.licenceNumber,
+            email: userPriv?.email ?? nextUser.email ?? '',
+            phone: userPriv?.phone ?? '',
+            address: userPriv?.address ?? '',
+          }).catch((err) => console.error('Failed to sync login role:', err));
+        }
+        setActiveView(targetRole === 'provider' ? 'provider' : 'marketplace');
       }
       setAuthReady(true);
     });
     return unsub;
   }, [loadUserWorkspace, applyLocalWorkspace]);
 
-  const handleSignIn = async () => {
+  const handleSignIn = async (selectedRole: UserRole = loginSelectedRole) => {
+    setLoginSelectedRole(selectedRole);
+    try {
+      window.sessionStorage.setItem('agriconnect_pending_login_role', selectedRole);
+    } catch {
+      // ignore
+    }
     await signInWithGoogle();
     setOtpVerified(true);
     try {
@@ -453,10 +499,15 @@ function AgriConnectApp() {
     }
   };
 
-  const handlePhoneOtpVerified = async (verifiedPhone: string): Promise<'entered' | 'needs_onboarding'> => {
+  const handlePhoneOtpVerified = async (
+    verifiedPhone: string,
+    selectedRole: UserRole,
+  ): Promise<'entered' | 'needs_onboarding'> => {
+    setLoginSelectedRole(selectedRole);
     setActivePhone(verifiedPhone);
     try {
       window.sessionStorage.setItem('agriconnect_active_phone', verifiedPhone);
+      window.sessionStorage.setItem('agriconnect_pending_login_role', selectedRole);
     } catch {
       // ignore
     }
@@ -465,16 +516,22 @@ function AgriConnectApp() {
       setOtpVerified(true);
       try {
         window.sessionStorage.setItem('agriconnect_otp_verified', 'true');
+        window.sessionStorage.removeItem('agriconnect_pending_login_role');
       } catch {
         // ignore
       }
-      if (!privateInfo?.phone || privateInfo.phone === 'Not provided') {
+      const needsPhoneSync = !privateInfo?.phone || privateInfo.phone === 'Not provided';
+      const needsRoleSync = profile.role !== selectedRole;
+      if (needsRoleSync) {
+        setProfile({ ...profile, role: selectedRole });
+      }
+      if (needsPhoneSync || needsRoleSync) {
         void saveUserProfile({
           uid: user.uid,
           existingProfile: profile,
           displayName: profile.displayName,
           photoUrl: profile.photoUrl,
-          role: profile.role,
+          role: selectedRole,
           location: profile.location,
           district: profile.district,
           preferredLanguage: profile.preferredLanguage,
@@ -483,11 +540,11 @@ function AgriConnectApp() {
           serviceRadiusKm: profile.serviceRadiusKm,
           licenceNumber: profile.licenceNumber,
           email: privateInfo?.email ?? user.email ?? '',
-          phone: verifiedPhone,
+          phone: needsPhoneSync ? verifiedPhone : (privateInfo?.phone ?? verifiedPhone),
           address: privateInfo?.address ?? '',
-        }).catch((err) => console.error('Failed to sync phone:', err));
+        }).catch((err) => console.error('Failed to sync login profile:', err));
       }
-      setActiveView(profile.role === 'provider' ? 'provider' : 'marketplace');
+      setActiveView(selectedRole === 'provider' ? 'provider' : 'marketplace');
       return 'entered';
     }
 
@@ -502,14 +559,25 @@ function AgriConnectApp() {
       }
       const existingWs = readLocalPhoneWorkspace(verifiedPhone);
       if (existingWs) {
-        applyLocalWorkspace(existingWs);
+        const syncedWs: LocalPhoneWorkspace =
+          existingWs.profile.role !== selectedRole
+            ? {
+                ...existingWs,
+                profile: { ...existingWs.profile, role: selectedRole },
+              }
+            : existingWs;
+        if (syncedWs !== existingWs) {
+          writeLocalPhoneWorkspace(verifiedPhone, syncedWs);
+        }
+        applyLocalWorkspace(syncedWs);
         setOtpVerified(true);
         try {
           window.sessionStorage.setItem('agriconnect_otp_verified', 'true');
+          window.sessionStorage.removeItem('agriconnect_pending_login_role');
         } catch {
           // ignore
         }
-        setActiveView(existingWs.profile.role === 'provider' ? 'provider' : 'marketplace');
+        setActiveView(selectedRole === 'provider' ? 'provider' : 'marketplace');
         return 'entered';
       }
     }
@@ -1184,6 +1252,7 @@ function AgriConnectApp() {
         user={user}
         existingProfile={profile}
         initialPhone={privateInfo?.phone || activePhone}
+        initialRole={loginSelectedRole}
         language={language}
         onChangeLanguage={handleLanguageChange}
         t={t}
