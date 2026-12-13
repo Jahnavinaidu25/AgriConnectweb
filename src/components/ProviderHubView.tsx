@@ -1037,11 +1037,28 @@ export function ProviderHubView({
                     <div className="flex flex-col lg:flex-row lg:items-start justify-between gap-4">
                       <div className="space-y-1.5">
                         <div className="flex flex-wrap items-center gap-2 text-xs">
-                          <span className="font-semibold text-emerald-800 uppercase">
-                            {b.status}
+                          <span className="font-semibold text-emerald-800">
+                            {b.status === 'pending'
+                              ? t.bookingsView.statusPending
+                              : b.status === 'accepted'
+                                ? t.bookingsView.statusAccepted
+                                : b.status === 'active'
+                                  ? t.bookingsView.statusActive
+                                  : b.status === 'completed'
+                                    ? t.bookingsView.statusCompleted
+                                    : b.status === 'rejected'
+                                      ? t.bookingsView.statusRejected
+                                      : t.bookingsView.statusCancelled}
                           </span>
                           <span>·</span>
-                          <span className="text-[#4A5951]">{b.categoryName}</span>
+                          <span className="text-[#4A5951]">
+                            {b.categoryName}
+                            {b.serviceType &&
+                            b.serviceType !== 'other' &&
+                            b.serviceType.toLowerCase() !== b.categoryName.toLowerCase()
+                              ? ` (${b.serviceType})`
+                              : ''}
+                          </span>
                           <span>·</span>
                           <span className="font-mono-num text-[#4A5951]">
                             {xt.bookingIdLabel}: {b.id}
@@ -1895,9 +1912,6 @@ export function ProviderHubView({
                       {t.providerForm.visualLabels[k] ?? v.label}
                     </option>
                   ))}
-                  <option value="svg_seeds">{t.providerForm.visualLabels.svg_seeds}</option>
-                  <option value="svg_crops">{t.providerForm.visualLabels.svg_crops}</option>
-                  <option value="svg_cattle">{t.providerForm.visualLabels.svg_cattle}</option>
                 </select>
               </div>
             </div>

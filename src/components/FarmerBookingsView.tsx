@@ -355,7 +355,14 @@ export function FarmerBookingsView({
                         <span>{meta.label}</span>
                       </span>
                       <span aria-hidden="true" className="text-[#4A5951]">·</span>
-                      <span className="text-[#4A5951]">{b.categoryName}</span>
+                      <span className="text-[#4A5951]">
+                        {b.categoryName}
+                        {b.serviceType &&
+                        b.serviceType !== 'other' &&
+                        b.serviceType.toLowerCase() !== b.categoryName.toLowerCase()
+                          ? ` (${b.serviceType})`
+                          : ''}
+                      </span>
                       <span aria-hidden="true" className="text-[#4A5951]">·</span>
                       <span className="font-mono-num text-[#4A5951]">
                         {xt.bookingIdLabel}: {b.id}
@@ -386,6 +393,13 @@ export function FarmerBookingsView({
                     })()}
 
                     <div className="flex flex-wrap items-center gap-4 text-xs text-[#4A5951]">
+                      <span>
+                        {t.providerView.farmerLabel}:{' '}
+                        <strong className="text-[#111C16]">{b.farmerName}</strong>
+                        {b.farmerPhone && b.farmerPhone !== 'Not provided' && (
+                          <span className="font-mono-num"> · {b.farmerPhone}</span>
+                        )}
+                      </span>
                       <span>
                         {t.bookingModal.provider}:{' '}
                         <strong className="text-[#111C16]">{b.providerName}</strong>

@@ -65,7 +65,15 @@ export function ServiceImage({
         : imageKey === 'soil_irrigation' && isIrrigation
           ? 'drip_irrigation'
           : imageKey;
-  const photo = GENERATED_IMAGE_MAP[resolvedKey];
+  const categoryFallbackKey =
+    categoryId === 'seeds'
+      ? 'svg_seeds'
+      : categoryId === 'crop_sales'
+        ? 'svg_crops'
+        : categoryId === 'cattle_sales'
+          ? 'svg_cattle'
+          : '';
+  const photo = GENERATED_IMAGE_MAP[resolvedKey] ?? (categoryFallbackKey ? GENERATED_IMAGE_MAP[categoryFallbackKey] : undefined);
 
   if (photo && !failed) {
     return (

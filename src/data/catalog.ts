@@ -129,7 +129,7 @@ export const PROVIDER_SERVICE_CATEGORIES: ProviderServiceCategoryOption[] = [
     name: 'Crop Sales & Transport',
     subcategories: ['Tractor Trolley Haulage', 'Direct Farm Produce Pickup', 'Mandi Transport'],
     defaultUnit: 'trip',
-    imageKey: 'tractor_hero',
+    imageKey: 'svg_crops',
     description: 'Direct crop pickup, moisture grading, and mandi tractor trolley transport',
   },
   {
@@ -210,6 +210,18 @@ export const GENERATED_IMAGE_MAP: Record<string, { src: string; label: string }>
   cold_storage: {
     src: '/src/assets/images/service_cold_storage_1797011608180.jpg',
     label: 'Cold Storage',
+  },
+  svg_seeds: {
+    src: '/src/assets/images/service_agri_seeds_1797173088194.jpg',
+    label: 'Seeds Picture',
+  },
+  svg_crops: {
+    src: '/src/assets/images/service_crop_sales_1797173085794.jpg',
+    label: 'Crop Sales Picture',
+  },
+  svg_cattle: {
+    src: '/src/assets/images/service_cattle_care_1797173087980.jpg',
+    label: 'Cattle Picture',
   },
 };
 

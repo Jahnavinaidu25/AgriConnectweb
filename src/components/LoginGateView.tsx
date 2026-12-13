@@ -13,6 +13,7 @@ import {
   formatSavedAddress,
 } from '../types/marketplace';
 import type { AddressDraftInput } from './AddressBookModal';
+import { AgriConnectLogo } from './AgriConnectLogo';
 import {
   FARMER_LABEL_PRESETS,
   FarmAddressFields,
@@ -365,12 +366,7 @@ export function LoginGateView({
       {/* Clean 1-row Header */}
       <header className="bg-white border-b border-[#E2E8E4]">
         <div className="max-w-[1280px] mx-auto px-4 sm:px-6 h-16 flex items-center justify-between gap-6">
-          <div className="flex items-center gap-2.5 text-xl font-bold tracking-tight text-[#111C16] font-display whitespace-nowrap shrink-0">
-            <span className="w-8 h-8 rounded-lg bg-emerald-700 text-white flex items-center justify-center shrink-0">
-              <Tractor className="w-4 h-4" />
-            </span>
-            <span>AgriConnect</span>
-          </div>
+          <AgriConnectLogo />
 
           <label className="flex items-center gap-2 bg-[#F7F9F7] border border-[#E2E8E4] rounded-lg px-3 py-2 text-sm min-h-[42px]">
             <Globe className="w-4 h-4 text-emerald-700 shrink-0" />

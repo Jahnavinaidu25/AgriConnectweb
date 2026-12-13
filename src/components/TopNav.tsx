@@ -1,8 +1,9 @@
 import type { User } from 'firebase/auth';
-import { Bell, Tractor, User as UserIcon } from 'lucide-react';
+import { Bell, User as UserIcon } from 'lucide-react';
 import { EXTRA_TRANSLATIONS } from '../data/extraTranslations';
 import { TranslationBundle } from '../data/i18n';
 import { PreferredLanguage, UserRole } from '../types/marketplace';
+import { AgriConnectLogo } from './AgriConnectLogo';
 
 export type AppView = 'marketplace' | 'bookings' | 'provider' | 'admin';
 
@@ -60,16 +61,13 @@ export function TopNav({
   return (
     <header className="sticky top-0 z-30 bg-white/95 backdrop-blur border-b border-[#E2E8E4]">
       <div className="max-w-[1280px] mx-auto px-4 sm:px-6 h-16 flex items-center justify-between gap-4 sm:gap-6">
-        {/* Zone 1: Brand icon + AgriConnect wordmark */}
+        {/* Zone 1: Natural botanical brand mark + AgriConnect wordmark */}
         <button
           type="button"
           onClick={() => onNavigate(homeView)}
-          className="flex items-center gap-2.5 text-xl font-bold tracking-tight text-[#111C16] font-display whitespace-nowrap shrink-0 cursor-pointer"
+          className="flex items-center cursor-pointer shrink-0"
         >
-          <span className="w-8 h-8 rounded-lg bg-emerald-700 text-white flex items-center justify-center shrink-0">
-            <Tractor className="w-4 h-4" />
-          </span>
-          <span>AgriConnect</span>
+          <AgriConnectLogo />
         </button>
 
         {/* Zone 2: Separate Dashboard Role Indicator + Navigation Links */}

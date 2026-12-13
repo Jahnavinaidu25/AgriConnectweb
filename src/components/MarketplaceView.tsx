@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import type { User } from 'firebase/auth';
 import {
   Bell,
@@ -34,7 +34,7 @@ import {
 } from 'lucide-react';
 import { LOCATION_HUBS, LocationHub, PROVIDER_SERVICE_CATEGORIES, haversineKm } from '../data/catalog';
 import { EXTRA_TRANSLATIONS } from '../data/extraTranslations';
-import { LANGUAGE_LABELS, TranslationBundle } from '../data/i18n';
+import { LANGUAGE_LABELS, TRANSLATIONS, TranslationBundle } from '../data/i18n';
 import {
   AppNotification,
   PreferredLanguage,
@@ -191,6 +191,7 @@ export function MarketplaceView({
     return selectedHub;
   }, [activeAddress, selectedHub]);
 
+  const resultsSectionRef = useRef<HTMLElement | null>(null);
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedCategoryId, setSelectedCategoryId] = useState<string>('all');
   const [districtFilter, setDistrictFilter] = useState<string>('all');
@@ -343,19 +344,56 @@ export function MarketplaceView({
     });
   }, [visibleServices, effectiveCenter, ratingsByService]);
 
-  const filteredServices = useMemo(() => {
-    const q = searchQuery.trim().toLowerCase();
+  const matchesSearchTokens = (svc: ServiceListing, tokens: string[]): boolean => {
+    if (tokens.length === 0) return true;
+    const shortTitle = getSimpleCardTitle(svc);
+    const localizedCatTokens = Object.values(TRANSLATIONS).flatMap((bundle) => [
+      bundle.categories[svc.categoryId] ?? '',
+      bundle.shortServiceNames[svc.categoryId] ?? '',
+      bundle.priceUnits[svc.priceUnit] ?? '',
+      ...(bundle.providerForm.localizedSubcategories[svc.categoryId] ?? []),
+    ]);
+    const hay = [
+      svc.title,
+      shortTitle,
+      svc.brand ?? '',
+      svc.tractorCategory ?? '',
+      svc.horsepower ? `${svc.horsepower} ${svc.horsepower}hp ${svc.horsepower} hp` : '',
+      svc.categoryId.replace(/_/g, ' '),
+      svc.categoryName,
+      svc.subcategory,
+      svc.providerName,
+      svc.location,
+      svc.district,
+      svc.description,
+      svc.equipmentDetails,
+      svc.additionalCharges ?? '',
+      svc.licenceInfo ?? '',
+      svc.priceUnit,
+      ...localizedCatTokens,
+    ]
+      .join(' ')
+      .toLowerCase();
+
+    return tokens.every((token) => hay.includes(token));
+  };
+
+  const searchTokens = useMemo(
+    () =>
+      searchQuery
+        .trim()
+        .toLowerCase()
+        .split(/[\s,]+/)
+        .filter(Boolean),
+    [searchQuery],
+  );
+
+  const searchMatchedServices = useMemo(() => {
     return enrichedServices
       .filter((svc) => {
-        if (selectedCategoryId !== 'all' && svc.categoryId !== selectedCategoryId) return false;
         if (districtFilter !== 'all' && svc.district !== districtFilter) return false;
         if (availableOnly && !svc.isAvailable) return false;
-        if (q) {
-          const shortTitle = getSimpleCardTitle(svc);
-          const hay = `${svc.title} ${shortTitle} ${svc.brand || ''} ${svc.categoryName} ${svc.subcategory} ${svc.providerName} ${svc.district}`.toLowerCase();
-          if (!hay.includes(q)) return false;
-        }
-        return true;
+        return matchesSearchTokens(svc, searchTokens);
       })
       .sort((a, b) => {
         if (sortBy === 'price_asc') return a.price - b.price;
@@ -363,7 +401,61 @@ export function MarketplaceView({
         if (sortBy === 'rating') return b.ratingAvg - a.ratingAvg;
         return a.distanceKm - b.distanceKm;
       });
-  }, [enrichedServices, selectedCategoryId, districtFilter, availableOnly, searchQuery, sortBy]);
+  }, [enrichedServices, districtFilter, availableOnly, searchTokens, sortBy]);
+
+  const filteredServices = useMemo(() => {
+    if (selectedCategoryId === 'all') return searchMatchedServices;
+    return searchMatchedServices.filter((svc) => svc.categoryId === selectedCategoryId);
+  }, [searchMatchedServices, selectedCategoryId]);
+
+  const handleSearchTextChange = (nextValue: string) => {
+    setSearchQuery(nextValue);
+    const nextTokens = nextValue
+      .trim()
+      .toLowerCase()
+      .split(/[\s,]+/)
+      .filter(Boolean);
+    if (nextTokens.length > 0 && selectedCategoryId !== 'all') {
+      const hasInSelectedCategory = enrichedServices.some(
+        (svc) =>
+          svc.categoryId === selectedCategoryId &&
+          (districtFilter === 'all' || svc.district === districtFilter) &&
+          (!availableOnly || svc.isAvailable) &&
+          matchesSearchTokens(svc, nextTokens),
+      );
+      if (!hasInSelectedCategory) {
+        setSelectedCategoryId('all');
+      }
+    }
+  };
+
+  const scrollToSearchResults = () => {
+    window.requestAnimationFrame(() => {
+      resultsSectionRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    });
+  };
+
+  const handleSearchSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (
+      searchTokens.length > 0 &&
+      selectedCategoryId !== 'all' &&
+      filteredServices.length === 0 &&
+      searchMatchedServices.length > 0
+    ) {
+      setSelectedCategoryId('all');
+    }
+    scrollToSearchResults();
+  };
+
+  const searchButtonLabel =
+    language === 'Kannada'
+      ? 'ಹುಡುಕಿ'
+      : language === 'Hindi'
+        ? 'खोजें'
+        : language === 'Telugu'
+          ? 'వెతకండి'
+          : 'Search';
 
   const compareServices = useMemo(
     () => enrichedServices.filter((s) => compareIds.includes(s.id)),
@@ -646,24 +738,125 @@ export function MarketplaceView({
           </div>
 
           <div className="mt-6 pt-6 border-t border-[#E2E8E4]">
-            <div className="flex flex-col sm:flex-row sm:items-center gap-2">
+            <form onSubmit={handleSearchSubmit} className="flex flex-col sm:flex-row sm:items-center gap-2">
               <div className="relative flex-1">
-                <Search className="w-4 h-4 text-[#4A5951] absolute left-3.5 top-1/2 -translate-y-1/2" />
+                <Search className="w-4 h-4 text-[#4A5951] absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
                 <input
-                  type="search"
+                  type="text"
                   value={searchQuery}
-                  onChange={(e) => setSearchQuery(e.target.value)}
+                  onChange={(e) => handleSearchTextChange(e.target.value)}
                   placeholder={t.marketplace.searchPlaceholder}
-                  className="w-full pl-10 pr-4 py-3 min-h-[46px] bg-[#F7F9F7] border border-[#E2E8E4] rounded-lg text-sm text-[#111C16] placeholder:text-[#4A5951]/70 focus:outline-none focus:ring-2 focus:ring-emerald-700"
+                  aria-label={t.marketplace.searchPlaceholder}
+                  className={`w-full pl-10 py-3 min-h-[46px] bg-[#F7F9F7] border border-[#E2E8E4] rounded-lg text-sm text-[#111C16] placeholder:text-[#4A5951]/70 focus:outline-none focus:ring-2 focus:ring-emerald-700 ${
+                    searchQuery ? 'pr-10' : 'pr-4'
+                  }`}
+                />
+                {searchQuery && (
+                  <button
+                    type="button"
+                    onClick={() => handleSearchTextChange('')}
+                    aria-label="Clear search"
+                    className="absolute right-2.5 top-1/2 -translate-y-1/2 p-1 rounded-md text-[#4A5951] hover:text-[#111C16] hover:bg-slate-200/70 cursor-pointer"
+                  >
+                    <X className="w-4 h-4" />
+                  </button>
+                )}
+              </div>
+              <div className="flex items-center gap-2 shrink-0">
+                <button
+                  type="submit"
+                  className="px-4 py-3 min-h-[46px] bg-emerald-700 text-white text-sm font-semibold rounded-lg hover:bg-emerald-800 transition-colors inline-flex items-center justify-center gap-1.5 whitespace-nowrap cursor-pointer"
+                >
+                  <Search className="w-4 h-4 shrink-0" />
+                  <span>{searchButtonLabel}</span>
+                </button>
+                <VoiceMicButton
+                  language={language}
+                  currentValue={searchQuery}
+                  onTextChange={handleSearchTextChange}
+                  maxLength={100}
                 />
               </div>
-              <VoiceMicButton
-                language={language}
-                currentValue={searchQuery}
-                onTextChange={setSearchQuery}
-                maxLength={100}
-              />
-            </div>
+            </form>
+
+            {searchTokens.length > 0 && (
+              <div
+                aria-live="polite"
+                className="mt-3 bg-[#F7F9F7] border border-[#E2E8E4] rounded-xl p-3 space-y-2"
+              >
+                <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                  <span className="font-semibold text-[#111C16]">
+                    <span className="font-mono-num text-emerald-800">{filteredServices.length}</span>{' '}
+                    {t.marketplace.listingsShown}
+                  </span>
+                  <div className="flex items-center gap-2">
+                    {filteredServices.length > 0 && (
+                      <button
+                        type="button"
+                        onClick={scrollToSearchResults}
+                        className="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-semibold text-emerald-800 bg-white border border-emerald-700/30 rounded-md hover:bg-emerald-50 cursor-pointer"
+                      >
+                        <span>{t.marketplace.listingsShown}</span>
+                        <ChevronDown className="w-3.5 h-3.5" />
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => handleSearchTextChange('')}
+                      className="px-2 py-1 text-xs font-medium text-[#4A5951] hover:text-[#111C16] cursor-pointer"
+                    >
+                      {t.bookingsView.cancelLabel}
+                    </button>
+                  </div>
+                </div>
+
+                {filteredServices.length === 0 ? (
+                  <div className="py-2 flex flex-wrap items-center justify-between gap-2 text-xs text-[#4A5951]">
+                    <span>{t.marketplace.noMatches}</span>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setSelectedCategoryId('all');
+                        setDistrictFilter('all');
+                        setAvailableOnly(false);
+                        setSearchQuery('');
+                      }}
+                      className="px-3 py-1.5 bg-emerald-700 text-white rounded-md font-semibold hover:bg-emerald-800 cursor-pointer"
+                    >
+                      {t.marketplace.resetFilters}
+                    </button>
+                  </div>
+                ) : (
+                  <div className="divide-y divide-[#E2E8E4] bg-white border border-[#E2E8E4] rounded-lg overflow-hidden">
+                    {filteredServices.slice(0, 5).map((svc) => (
+                      <button
+                        key={svc.id}
+                        type="button"
+                        onClick={() => openServiceDetail(svc)}
+                        className="w-full px-3 py-2.5 flex items-center justify-between gap-3 text-left hover:bg-emerald-50/50 transition-colors cursor-pointer"
+                      >
+                        <div className="min-w-0">
+                          <div className="text-sm font-semibold text-[#111C16] truncate">
+                            {getSimpleCardTitle(svc)}
+                          </div>
+                          <div className="text-xs text-[#4A5951] truncate">
+                            {t.categories[svc.categoryId] ?? svc.categoryName} · {svc.location}, {svc.district}
+                          </div>
+                        </div>
+                        <div className="text-right shrink-0">
+                          <div className="text-xs font-mono-num font-bold text-emerald-800">
+                            ₹{svc.price.toLocaleString('en-IN')} / {getUnitLabel(svc.priceUnit)}
+                          </div>
+                          <div className="text-[11px] font-semibold text-emerald-700">
+                            {t.marketplace.bookNow}
+                          </div>
+                        </div>
+                      </button>
+                    ))}
+                  </div>
+                )}
+              </div>
+            )}
 
             <div className="grid grid-cols-3 gap-4 mt-5 text-sm">
               <div>
@@ -762,12 +955,29 @@ export function MarketplaceView({
       </section>
 
       {/* All Farm Services Section */}
-      <section aria-label={xt.allServicesTab} className="space-y-4">
-        <div className="flex items-center justify-between">
+      <section
+        id="marketplace-results"
+        ref={resultsSectionRef}
+        aria-label={xt.allServicesTab}
+        className="space-y-4 scroll-mt-20"
+      >
+        <div className="flex flex-wrap items-center justify-between gap-2">
           <h2 className="text-lg font-semibold text-[#111C16]">{t.marketplace.browseByCategory}</h2>
-          <span className="text-xs text-[#4A5951] tabular-nums">
-            {filteredServices.length} {t.marketplace.listingsShown}
-          </span>
+          <div className="flex items-center gap-2">
+            {searchTokens.length > 0 && (
+              <button
+                type="button"
+                onClick={() => handleSearchTextChange('')}
+                className="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-medium bg-emerald-50 border border-emerald-700/30 text-emerald-900 rounded-md hover:bg-emerald-100 cursor-pointer"
+              >
+                <span>“{searchQuery.trim()}”</span>
+                <X className="w-3 h-3" />
+              </button>
+            )}
+            <span className="text-xs text-[#4A5951] tabular-nums">
+              {filteredServices.length} {t.marketplace.listingsShown}
+            </span>
+          </div>
         </div>
 
         <div className="flex flex-wrap gap-2.5">
