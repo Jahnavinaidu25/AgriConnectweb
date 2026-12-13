@@ -139,7 +139,7 @@ export function AgriConnectLogo({
 
       {showWordmark && (
         <span className={textClass}>
-          Agri<span className="text-emerald-700">Connect</span>
+          village<span className="text-emerald-700">AgriConnect</span>
         </span>
       )}
     </span>

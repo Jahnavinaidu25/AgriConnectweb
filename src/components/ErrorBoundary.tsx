@@ -50,7 +50,7 @@ export class ErrorBoundary extends Component<Props, State> {
               onClick={() => window.location.reload()}
               className="px-4 py-2 bg-emerald-700 text-white text-sm font-medium rounded-lg hover:bg-emerald-800 transition-colors"
             >
-              Reload AgriConnect
+              Reload villageAgriConnect
             </button>
           </div>
         </div>

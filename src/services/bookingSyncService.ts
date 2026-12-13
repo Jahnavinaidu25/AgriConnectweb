@@ -83,13 +83,17 @@ async function apiFetch(input: string, init: RequestInit = {}): Promise<Response
     return fetch(input, { ...init, headers });
   };
 
-  const res = await sendWithToken(token);
+  let res = await sendWithToken(token);
   if (res.status === 401) {
     const refreshed = await resolveBearerToken(true);
     if (refreshed && refreshed !== token) {
       token = refreshed;
-      return sendWithToken(token);
+      res = await sendWithToken(token);
     }
+  }
+  if (res.status === 503) {
+    await new Promise((resolve) => setTimeout(resolve, 1200));
+    return sendWithToken(token);
   }
   return res;
 }
@@ -253,7 +257,11 @@ export async function markSyncedNotificationRead(notificationId: string): Promis
 }
 
 export async function fetchSyncedServices(): Promise<ServiceListing[]> {
-  const res = await fetch('/api/services');
+  let res = await fetch('/api/services');
+  if (res.status === 503) {
+    await new Promise((resolve) => setTimeout(resolve, 1200));
+    res = await fetch('/api/services');
+  }
   if (!res.ok) return [];
   const data = (await res.json()) as { services?: ServiceListing[] };
   return data.services ?? [];

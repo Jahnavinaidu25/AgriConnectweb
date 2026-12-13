@@ -761,7 +761,7 @@ export function LoginGateView({
                 className="w-full h-full lg:h-full object-cover"
               />
               <div className="absolute inset-x-0 bottom-0 p-6 bg-gradient-to-t from-black/80 via-black/35 to-transparent text-white">
-                <p className="text-xs font-medium text-white/90">AgriConnect</p>
+                <p className="text-xs font-medium text-white/90">villageAgriConnect</p>
                 <p className="text-base font-semibold mt-1">{t.marketplace.readyForScheduling}</p>
               </div>
             </div>

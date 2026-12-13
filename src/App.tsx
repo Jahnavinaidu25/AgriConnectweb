@@ -1402,7 +1402,7 @@ function AgriConnectApp() {
       const nowIso = new Date().toISOString();
       const nextProfile: UserProfile = {
         uid: localUid,
-        displayName: data.displayName || data.farmerDisplayName || data.providerDisplayName || 'AgriConnect User',
+        displayName: data.displayName || data.farmerDisplayName || data.providerDisplayName || 'villageAgriConnect User',
         photoUrl: '',
         role: safeRole,
         allowedRoles: resolvedAllowed,
@@ -2425,7 +2425,7 @@ function AgriConnectApp() {
         <div className="max-w-[1280px] mx-auto px-4 sm:px-6 py-6 flex flex-col sm:flex-row items-center justify-between gap-4 text-xs text-[#4A5951]">
           <div className="flex items-center gap-2">
             <AgriConnectLogo size="sm" showWordmark={false} />
-            <span>AgriConnect — Connecting Farmers with the Services They Need</span>
+            <span>villageAgriConnect — Connecting Farmers with the Services They Need</span>
           </div>
           <div className="flex items-center gap-5">
             {profile.role === 'provider' ? (

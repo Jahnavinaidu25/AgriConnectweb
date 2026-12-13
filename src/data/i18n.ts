@@ -287,7 +287,7 @@ export interface TranslationBundle {
 
 const EN: TranslationBundle = {
   login: {
-    kicker: 'AgriConnect Marketplace',
+    kicker: 'villageAgriConnect Marketplace',
     headline: 'Sign in to enter your farming dashboard',
     subtitle: 'One simple place for farmers to book machinery and labour, and for service providers to manage requests.',
     farmerTitle: 'Farmer',
@@ -557,7 +557,7 @@ const EN: TranslationBundle = {
   },
   profileModal: {
     accountTitle: 'Profile',
-    signInTitle: 'Sign In to AgriConnect',
+    signInTitle: 'Sign In to villageAgriConnect',
     adminBadge: 'Administrator',
     signInDesc: 'Sign in with your Google account to book farm services or list machinery.',
     continueGoogle: 'Continue with Google',
@@ -657,7 +657,7 @@ const EN: TranslationBundle = {
 
 const KN: TranslationBundle = {
   login: {
-    kicker: 'ಅಗ್ರಿಕನೆಕ್ಟ್ ಮಾರುಕಟ್ಟೆ',
+    kicker: 'ವಿಲೇಜ್ ಅಗ್ರಿಕನೆಕ್ಟ್ ಮಾರುಕಟ್ಟೆ',
     headline: 'ನಿಮ್ಮ ಕೃಷಿ ಡ್ಯಾಶ್‌ಬೋರ್ಡ್ ಪ್ರವೇಶಿಸಲು ಲಾಗಿನ್ ಆಗಿ',
     subtitle: 'ರೈತರಿಗೆ ಯಂತ್ರಗಳು ಮತ್ತು ಕಾರ್ಮಿಕರನ್ನು ಬುಕ್ ಮಾಡಲು, ಸೇವಾ ಪೂರೈಕೆದಾರರಿಗೆ ವಿನಂತಿಗಳನ್ನು ನಿರ್ವಹಿಸಲು ಸುಲಭ ವೇದಿಕೆ.',
     farmerTitle: 'ರೈತ',
@@ -927,7 +927,7 @@ const KN: TranslationBundle = {
   },
   profileModal: {
     accountTitle: 'ಪ್ರೊಫೈಲ್',
-    signInTitle: 'ಅಗ್ರಿಕನೆಕ್ಟ್‌ಗೆ ಲಾಗಿನ್ ಆಗಿ',
+    signInTitle: 'ವಿಲೇಜ್ ಅಗ್ರಿಕನೆಕ್ಟ್‌ಗೆ ಲಾಗಿನ್ ಆಗಿ',
     adminBadge: 'ನಿರ್ವಾಹಕರು',
     signInDesc: 'ಕೃಷಿ ಸೇವೆಗಳನ್ನು ಬುಕ್ ಮಾಡಲು ಅಥವಾ ಯಂತ್ರಗಳನ್ನು ಸೇರಿಸಲು ನಿಮ್ಮ ಗೂಗಲ್ ಖಾತೆಯಿಂದ ಲಾಗಿನ್ ಆಗಿ.',
     continueGoogle: 'ಗೂಗಲ್ ಮೂಲಕ ಮುಂದುವರಿಯಿರಿ',
@@ -1027,7 +1027,7 @@ const KN: TranslationBundle = {
 
 const HI: TranslationBundle = {
   login: {
-    kicker: 'एग्रीकनेक्ट मार्केटप्लेस',
+    kicker: 'विलेज एग्रीकनेक्ट मार्केटप्लेस',
     headline: 'अपने कृषि डैशबोर्ड में जाने के लिए लॉगिन करें',
     subtitle: 'किसानों के लिए मशीन और मज़दूर बुक करने तथा सेवा प्रदाताओं के लिए बुकिंग संभालने का आसान मंच।',
     farmerTitle: 'किसान',
@@ -1297,7 +1297,7 @@ const HI: TranslationBundle = {
   },
   profileModal: {
     accountTitle: 'प्रोफ़ाइल',
-    signInTitle: 'AgriConnect में लॉगिन करें',
+    signInTitle: 'villageAgriConnect में लॉगिन करें',
     adminBadge: 'एडमिनिस्ट्रेटर',
     signInDesc: 'कृषि सेवा बुक करने या अपनी मशीन जोड़ने के लिए Google से लॉगिन करें।',
     continueGoogle: 'Google के साथ जारी रखें',
@@ -1397,7 +1397,7 @@ const HI: TranslationBundle = {
 
 const TE: TranslationBundle = {
   login: {
-    kicker: 'అగ్రికనెక్ట్ మార్కెట్',
+    kicker: 'విలేజ్ అగ్రికనెక్ట్ మార్కెట్',
     headline: 'మీ వ్యవసాయ డ్యాష్‌బోర్డ్‌లోకి వెళ్ళడానికి లాగిన్ అవ్వండి',
     subtitle: 'రైతులు యంత్రాలు మరియు కూలీలను బుక్ చేయడానికి, సేవా ప్రదాతలు అభ్యర్థనలను నిర్వహించడానికి సులభ వేదిక.',
     farmerTitle: 'రైతు',
@@ -1667,7 +1667,7 @@ const TE: TranslationBundle = {
   },
   profileModal: {
     accountTitle: 'ప్రొఫైల్',
-    signInTitle: 'AgriConnect లోకి లాగిన్ అవ్వండి',
+    signInTitle: 'villageAgriConnect లోకి లాగిన్ అవ్వండి',
     adminBadge: 'అడ్మినిస్ట్రేటర్',
     signInDesc: 'వ్యవసాయ సేవలను బుక్ చేయడానికి లేదా మీ యంత్రాలను జోడించడానికి Google తో లాగిన్ అవ్వండి.',
     continueGoogle: 'Google తో కొనసాగండి',

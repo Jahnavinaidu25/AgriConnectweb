@@ -19,7 +19,7 @@ import {
   sanitizeId,
   sanitizeServiceDetails,
 } from '../types/marketplace.ts';
-import { db } from './index.ts';
+import { getDb, resetPool } from './index.ts';
 import { bookings, notifications, services, users } from './schema.ts';
 
 export function makeServerId(prefix: string): string {
@@ -29,7 +29,7 @@ export function makeServerId(prefix: string): string {
 
 export function isTransientDbUnavailableError(error: unknown): boolean {
   let curr: unknown = error;
-  for (let depth = 0; depth < 4 && curr; depth++) {
+  for (let depth = 0; depth < 5 && curr; depth++) {
     if (curr instanceof Error) {
       const code = (curr as { code?: string }).code;
       const msg = curr.message || '';
@@ -37,9 +37,15 @@ export function isTransientDbUnavailableError(error: unknown): boolean {
         code === 'ENOENT' ||
         code === 'ECONNREFUSED' ||
         code === 'ECONNRESET' ||
+        code === 'EPIPE' ||
+        code === 'ETIMEDOUT' ||
+        code === '57P03' ||
         msg.includes('ENOENT') ||
         msg.includes('ECONNREFUSED') ||
-        msg.includes('Connection terminated')
+        msg.includes('ECONNRESET') ||
+        msg.includes('Connection terminated') ||
+        msg.includes('socket hang up') ||
+        msg.includes('starting up')
       ) {
         return true;
       }
@@ -51,6 +57,27 @@ export function isTransientDbUnavailableError(error: unknown): boolean {
   return false;
 }
 
+const RETRY_DELAYS_MS = [450, 1000, 1800];
+
+async function withDbRetry<T>(
+  operation: (database: ReturnType<typeof getDb>) => Promise<T>,
+): Promise<T> {
+  let lastError: unknown;
+  for (let attempt = 0; attempt <= RETRY_DELAYS_MS.length; attempt++) {
+    try {
+      return await operation(getDb());
+    } catch (error) {
+      lastError = error;
+      if (!isTransientDbUnavailableError(error) || attempt === RETRY_DELAYS_MS.length) {
+        throw error;
+      }
+      await resetPool();
+      await new Promise((resolve) => setTimeout(resolve, RETRY_DELAYS_MS[attempt]));
+    }
+  }
+  throw lastError;
+}
+
 function logDbError(context: string, error: unknown): void {
   const root =
     error instanceof Error && (error as { cause?: unknown }).cause instanceof Error
@@ -58,7 +85,7 @@ function logDbError(context: string, error: unknown): void {
       : error;
   const msg = root instanceof Error ? root.message : String(root);
   if (isTransientDbUnavailableError(error)) {
-    console.warn(`${context}: database socket unavailable (${msg})`);
+    console.info(`${context}: database socket unavailable after retries (${msg})`);
     return;
   }
   console.error(`${context}: ${msg}`);
@@ -213,38 +240,40 @@ export async function upsertUserRecord(params: {
   displayName?: string;
 }) {
   try {
-    const result = await db
-      .insert(users)
-      .values({
-        uid: params.uid,
-        email: clampStr(params.email ?? '', BLUEPRINT_LIMITS.EMAIL_MAX),
-        phone: clampStr(params.phone ?? '', BLUEPRINT_LIMITS.PHONE_MAX),
-        providerPhone: clampStr(params.providerPhone ?? '', BLUEPRINT_LIMITS.PHONE_MAX),
-        role: params.role === 'provider' ? 'provider' : 'farmer',
-        displayName: clampStr(params.displayName ?? '', BLUEPRINT_LIMITS.DISPLAY_NAME_MAX),
-      })
-      .onConflictDoUpdate({
-        target: users.uid,
-        set: {
-          ...(params.email !== undefined
-            ? { email: clampStr(params.email, BLUEPRINT_LIMITS.EMAIL_MAX) }
-            : {}),
-          ...(params.phone !== undefined
-            ? { phone: clampStr(params.phone, BLUEPRINT_LIMITS.PHONE_MAX) }
-            : {}),
-          ...(params.providerPhone !== undefined
-            ? { providerPhone: clampStr(params.providerPhone, BLUEPRINT_LIMITS.PHONE_MAX) }
-            : {}),
-          ...(params.role !== undefined
-            ? { role: params.role === 'provider' ? 'provider' : 'farmer' }
-            : {}),
-          ...(params.displayName !== undefined
-            ? { displayName: clampStr(params.displayName, BLUEPRINT_LIMITS.DISPLAY_NAME_MAX) }
-            : {}),
-          updatedAt: new Date(),
-        },
-      })
-      .returning();
+    const result = await withDbRetry((database) =>
+      database
+        .insert(users)
+        .values({
+          uid: params.uid,
+          email: clampStr(params.email ?? '', BLUEPRINT_LIMITS.EMAIL_MAX),
+          phone: clampStr(params.phone ?? '', BLUEPRINT_LIMITS.PHONE_MAX),
+          providerPhone: clampStr(params.providerPhone ?? '', BLUEPRINT_LIMITS.PHONE_MAX),
+          role: params.role === 'provider' ? 'provider' : 'farmer',
+          displayName: clampStr(params.displayName ?? '', BLUEPRINT_LIMITS.DISPLAY_NAME_MAX),
+        })
+        .onConflictDoUpdate({
+          target: users.uid,
+          set: {
+            ...(params.email !== undefined
+              ? { email: clampStr(params.email, BLUEPRINT_LIMITS.EMAIL_MAX) }
+              : {}),
+            ...(params.phone !== undefined
+              ? { phone: clampStr(params.phone, BLUEPRINT_LIMITS.PHONE_MAX) }
+              : {}),
+            ...(params.providerPhone !== undefined
+              ? { providerPhone: clampStr(params.providerPhone, BLUEPRINT_LIMITS.PHONE_MAX) }
+              : {}),
+            ...(params.role !== undefined
+              ? { role: params.role === 'provider' ? 'provider' : 'farmer' }
+              : {}),
+            ...(params.displayName !== undefined
+              ? { displayName: clampStr(params.displayName, BLUEPRINT_LIMITS.DISPLAY_NAME_MAX) }
+              : {}),
+            updatedAt: new Date(),
+          },
+        })
+        .returning(),
+    );
     return result[0];
   } catch (error) {
     logDbError('Database user upsert failed', error);
@@ -254,11 +283,13 @@ export async function upsertUserRecord(params: {
 
 export async function listActiveServicesFromDb(): Promise<ServiceListing[]> {
   try {
-    const rows = await db
-      .select()
-      .from(services)
-      .where(eq(services.isActive, true))
-      .orderBy(desc(services.updatedAt));
+    const rows = await withDbRetry((database) =>
+      database
+        .select()
+        .from(services)
+        .where(eq(services.isActive, true))
+        .orderBy(desc(services.updatedAt)),
+    );
     return rows.map(mapRowToService);
   } catch (error) {
     logDbError('Failed to list services from database', error);
@@ -268,11 +299,13 @@ export async function listActiveServicesFromDb(): Promise<ServiceListing[]> {
 
 export async function listProviderServicesFromDb(providerId: string): Promise<ServiceListing[]> {
   try {
-    const rows = await db
-      .select()
-      .from(services)
-      .where(eq(services.providerId, providerId))
-      .orderBy(desc(services.updatedAt));
+    const rows = await withDbRetry((database) =>
+      database
+        .select()
+        .from(services)
+        .where(eq(services.providerId, providerId))
+        .orderBy(desc(services.updatedAt)),
+    );
     return rows.map(mapRowToService);
   } catch (error) {
     logDbError('Failed to list provider services from database', error);
@@ -293,7 +326,9 @@ export async function upsertServiceInDb(
           .map((u) => u.slice(0, BLUEPRINT_LIMITS.PHOTO_ITEM_MAX))
       : [];
 
-    const existing = await db.select().from(services).where(eq(services.id, svcId)).limit(1);
+    const existing = await withDbRetry((database) =>
+      database.select().from(services).where(eq(services.id, svcId)).limit(1),
+    );
     if (existing.length > 0 && existing[0].providerId !== actor.uid && !actor.isAdmin) {
       throw new Error('Forbidden: You do not own this service listing.');
     }
@@ -333,17 +368,19 @@ export async function upsertServiceInDb(
       isActive: input.isActive ?? true,
     };
 
-    const [saved] = await db
-      .insert(services)
-      .values(values)
-      .onConflictDoUpdate({
-        target: services.id,
-        set: {
-          ...values,
-          updatedAt: new Date(),
-        },
-      })
-      .returning();
+    const [saved] = await withDbRetry((database) =>
+      database
+        .insert(services)
+        .values(values)
+        .onConflictDoUpdate({
+          target: services.id,
+          set: {
+            ...values,
+            updatedAt: new Date(),
+          },
+        })
+        .returning(),
+    );
 
     return mapRowToService(saved);
   } catch (error) {
@@ -362,21 +399,25 @@ export async function updateServiceFlagsInDb(
 ): Promise<ServiceListing | null> {
   try {
     const cleanId = sanitizeId(serviceId);
-    const existing = await db.select().from(services).where(eq(services.id, cleanId)).limit(1);
+    const existing = await withDbRetry((database) =>
+      database.select().from(services).where(eq(services.id, cleanId)).limit(1),
+    );
     if (existing.length === 0) return null;
     if (existing[0].providerId !== actor.uid && !actor.isAdmin) {
       throw new Error('Forbidden: You do not own this service listing.');
     }
 
-    const [updated] = await db
-      .update(services)
-      .set({
-        ...(typeof patch.isAvailable === 'boolean' ? { isAvailable: patch.isAvailable } : {}),
-        ...(typeof patch.isDisabled === 'boolean' ? { isDisabled: patch.isDisabled } : {}),
-        updatedAt: new Date(),
-      })
-      .where(eq(services.id, cleanId))
-      .returning();
+    const [updated] = await withDbRetry((database) =>
+      database
+        .update(services)
+        .set({
+          ...(typeof patch.isAvailable === 'boolean' ? { isAvailable: patch.isAvailable } : {}),
+          ...(typeof patch.isDisabled === 'boolean' ? { isDisabled: patch.isDisabled } : {}),
+          updatedAt: new Date(),
+        })
+        .where(eq(services.id, cleanId))
+        .returning(),
+    );
 
     return updated ? mapRowToService(updated) : null;
   } catch (error) {
@@ -391,12 +432,14 @@ export async function updateServiceFlagsInDb(
 export async function deleteServiceInDb(actor: AuthActor, serviceId: string): Promise<boolean> {
   try {
     const cleanId = sanitizeId(serviceId);
-    const existing = await db.select().from(services).where(eq(services.id, cleanId)).limit(1);
+    const existing = await withDbRetry((database) =>
+      database.select().from(services).where(eq(services.id, cleanId)).limit(1),
+    );
     if (existing.length === 0) return false;
     if (existing[0].providerId !== actor.uid && !actor.isAdmin) {
       throw new Error('Forbidden: You do not own this service listing.');
     }
-    await db.delete(services).where(eq(services.id, cleanId));
+    await withDbRetry((database) => database.delete(services).where(eq(services.id, cleanId)));
     return true;
   } catch (error) {
     if (error instanceof Error && error.message.startsWith('Forbidden:')) {
@@ -419,26 +462,28 @@ export async function getActorBookingsAndNotifications(actor: AuthActor): Promis
       inArray(bookings.rawProviderId, rawMatches),
     );
 
-    const [farmerRows, providerRows, notifRows] = await Promise.all([
-      db
-        .select()
-        .from(bookings)
-        .where(eq(bookings.farmerId, actor.uid))
-        .orderBy(desc(bookings.createdAt))
-        .limit(100),
-      db
-        .select()
-        .from(bookings)
-        .where(providerCondition)
-        .orderBy(desc(bookings.createdAt))
-        .limit(100),
-      db
-        .select()
-        .from(notifications)
-        .where(inArray(notifications.recipientId, uidMatches))
-        .orderBy(desc(notifications.createdAt))
-        .limit(80),
-    ]);
+    const [farmerRows, providerRows, notifRows] = await withDbRetry((database) =>
+      Promise.all([
+        database
+          .select()
+          .from(bookings)
+          .where(eq(bookings.farmerId, actor.uid))
+          .orderBy(desc(bookings.createdAt))
+          .limit(100),
+        database
+          .select()
+          .from(bookings)
+          .where(providerCondition)
+          .orderBy(desc(bookings.createdAt))
+          .limit(100),
+        database
+          .select()
+          .from(notifications)
+          .where(inArray(notifications.recipientId, uidMatches))
+          .orderBy(desc(notifications.createdAt))
+          .limit(80),
+      ]),
+    );
 
     return {
       farmerBookings: farmerRows.map(mapRowToBooking),
@@ -529,7 +574,8 @@ export async function createBookingInDb(
     .join(' · ');
 
   try {
-    return await db.transaction(async (tx) => {
+    return await withDbRetry((database) =>
+      database.transaction(async (tx) => {
       let finalProviderPhone = resolvedProviderPhone;
       if (!finalProviderPhone) {
         const cleanSvcId = sanitizeId(input.serviceId);
@@ -643,7 +689,7 @@ export async function createBookingInDb(
         farmerNotification: farmerNotifRow ? mapRowToNotification(farmerNotifRow) : null,
         rawProviderId: routing.rawProviderId,
       };
-    });
+    }));
   } catch (error) {
     logDbError('Failed to create booking in database', error);
     throw new Error('Failed to create booking. Please try again later.', { cause: error });
@@ -666,7 +712,8 @@ export async function updateBookingStatusInDb(params: {
   const cleanId = sanitizeId(bookingId);
 
   try {
-    return await db.transaction(async (tx) => {
+    return await withDbRetry((database) =>
+      database.transaction(async (tx) => {
       const existingRows = await tx
         .select()
         .from(bookings)
@@ -799,7 +846,7 @@ export async function updateBookingStatusInDb(params: {
         notification: mapRowToNotification(notifRow),
         rawProviderId: updated.rawProviderId,
       };
-    });
+    }));
   } catch (error) {
     if (
       error instanceof Error &&
@@ -821,7 +868,9 @@ export async function markBookingReviewedInDb(
 ): Promise<{ booking: Booking; rawProviderId: string }> {
   const cleanId = sanitizeId(bookingId);
   try {
-    const existingRows = await db.select().from(bookings).where(eq(bookings.id, cleanId)).limit(1);
+    const existingRows = await withDbRetry((database) =>
+      database.select().from(bookings).where(eq(bookings.id, cleanId)).limit(1),
+    );
     if (existingRows.length === 0) {
       throw new Error('NotFound: Booking does not exist.');
     }
@@ -829,11 +878,13 @@ export async function markBookingReviewedInDb(
     if (row.farmerId !== actor.uid && !actor.isAdmin) {
       throw new Error('Forbidden: Only the booking farmer can mark it reviewed.');
     }
-    const [updated] = await db
-      .update(bookings)
-      .set({ hasReview: true, updatedAt: new Date() })
-      .where(eq(bookings.id, cleanId))
-      .returning();
+    const [updated] = await withDbRetry((database) =>
+      database
+        .update(bookings)
+        .set({ hasReview: true, updatedAt: new Date() })
+        .where(eq(bookings.id, cleanId))
+        .returning(),
+    );
 
     return {
       booking: mapRowToBooking(updated),
@@ -855,10 +906,12 @@ export async function markNotificationReadInDb(actor: AuthActor, notificationId:
   const cleanId = sanitizeId(notificationId);
   const { uidMatches } = getActorProviderAliases(actor);
   try {
-    await db
-      .update(notifications)
-      .set({ isRead: true })
-      .where(and(eq(notifications.id, cleanId), inArray(notifications.recipientId, uidMatches)));
+    await withDbRetry((database) =>
+      database
+        .update(notifications)
+        .set({ isRead: true })
+        .where(and(eq(notifications.id, cleanId), inArray(notifications.recipientId, uidMatches))),
+    );
   } catch (error) {
     logDbError('Failed to mark notification read', error);
     throw new Error('Failed to update notification.', { cause: error });
@@ -868,18 +921,20 @@ export async function markNotificationReadInDb(actor: AuthActor, notificationId:
 export async function clearActorBookingsInDb(actor: AuthActor): Promise<void> {
   const { uidMatches, rawMatches } = getActorProviderAliases(actor);
   try {
-    await db.transaction(async (tx) => {
-      await tx
-        .delete(bookings)
-        .where(
-          or(
-            eq(bookings.farmerId, actor.uid),
-            inArray(bookings.providerId, uidMatches),
-            inArray(bookings.rawProviderId, rawMatches),
-          ),
-        );
-      await tx.delete(notifications).where(inArray(notifications.recipientId, uidMatches));
-    });
+    await withDbRetry((database) =>
+      database.transaction(async (tx) => {
+        await tx
+          .delete(bookings)
+          .where(
+            or(
+              eq(bookings.farmerId, actor.uid),
+              inArray(bookings.providerId, uidMatches),
+              inArray(bookings.rawProviderId, rawMatches),
+            ),
+          );
+        await tx.delete(notifications).where(inArray(notifications.recipientId, uidMatches));
+      }),
+    );
   } catch (error) {
     logDbError('Failed to clear bookings in database', error);
     throw new Error('Failed to clear bookings.', { cause: error });

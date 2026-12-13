@@ -318,7 +318,7 @@ export async function saveUserProfile(params: {
     const profilePayload = {
       uid: params.uid,
       displayName: clampStr(
-        params.displayName.trim() || resolvedFarmerName || 'AgriConnect User',
+        params.displayName.trim() || resolvedFarmerName || 'villageAgriConnect User',
         BLUEPRINT_LIMITS.DISPLAY_NAME_MAX,
       ),
       photoUrl: clampStr(params.photoUrl, BLUEPRINT_LIMITS.PHOTO_URL_MAX),
@@ -1059,7 +1059,7 @@ export async function adminUpdateProviderVerification(params: {
       title: `Provider Verification: ${nextStatus.toUpperCase()}`,
       message:
         nextStatus === 'verified'
-          ? 'Your provider profile and listings are now verified on AgriConnect.'
+          ? 'Your provider profile and listings are now verified on villageAgriConnect.'
           : 'Your provider verification status was updated by an administrator.',
       type: 'verification',
       isRead: false,
