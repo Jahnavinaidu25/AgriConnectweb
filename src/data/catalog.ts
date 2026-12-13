@@ -53,6 +53,14 @@ export const PROVIDER_SERVICE_CATEGORIES: ProviderServiceCategoryOption[] = [
     description: 'Backhoe loader for ponds, trenches, and bund clearing',
   },
   {
+    id: 'machinery',
+    name: 'Agricultural Machinery',
+    subcategories: ['Rotavator / Cultivator', 'Seed Drill & Planter', 'Multi-Crop Thresher', 'Laser Land Leveller'],
+    defaultUnit: 'hour',
+    imageKey: 'tractor_hero',
+    description: 'Dedicated farm machinery rental with or without operator',
+  },
+  {
     id: 'borewell',
     name: 'Borewell Services',
     subcategories: ['Borewell Drilling', 'Borewell Cleaning', 'Submersible Pump Setup', 'Water Point Check'],
@@ -67,6 +75,14 @@ export const PROVIDER_SERVICE_CATEGORIES: ProviderServiceCategoryOption[] = [
     defaultUnit: 'acre',
     imageKey: 'agri_drone',
     description: 'Precision pesticide and nutrient drone spraying',
+  },
+  {
+    id: 'spraying',
+    name: 'Crop Spraying Services',
+    subcategories: ['Drone Pesticide Spray', 'Foliar Fertilizer Spray', 'Boom / Power Spray'],
+    defaultUnit: 'acre',
+    imageKey: 'agri_drone',
+    description: 'Drone, boom, and power spraying for pesticides and nutrients',
   },
   {
     id: 'soil_testing',
@@ -246,6 +262,22 @@ export const CATEGORY_FORM_CONFIGS: Record<string, CategoryFormConfig> = {
     specPlaceholder: 'e.g., 16 Liter spray drone, 4 acres per hour',
     licenceLabel: 'Pilot ID (Optional)',
     defaultImageKey: 'agri_drone',
+  },
+  spraying: {
+    subcategories: ['Drone Pesticide Spray', 'Foliar Fertilizer Spray', 'Boom / Power Spray'],
+    defaultUnit: 'acre',
+    specLabel: 'Sprayer Capacity & Coverage',
+    specPlaceholder: 'e.g., 16L Spray Drone or Tractor Boom Sprayer',
+    licenceLabel: 'Licence / Pilot ID (Optional)',
+    defaultImageKey: 'agri_drone',
+  },
+  machinery: {
+    subcategories: ['Rotavator / Cultivator', 'Seed Drill & Planter', 'Thresher', 'Laser Land Leveller'],
+    defaultUnit: 'hour',
+    specLabel: 'Machine Model & Power',
+    specPlaceholder: 'e.g., 7-ft Rotavator or Multi-crop Thresher',
+    licenceLabel: 'Machine ID (Optional)',
+    defaultImageKey: 'tractor_hero',
   },
   soil_testing: {
     subcategories: ['Soil Check', 'Salt & pH Check', 'Water Quality Check'],

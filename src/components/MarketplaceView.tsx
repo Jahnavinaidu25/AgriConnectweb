@@ -7,18 +7,32 @@ import {
   CheckCircle2,
   ChevronDown,
   Columns3,
+  Droplets,
   Flag,
+  FlaskConical,
   Globe,
+  Hammer,
+  HeartHandshake,
+  Layers,
   LocateFixed,
   MapPin,
+  Package,
   Plus,
+  Radio,
   Search,
   ShieldCheck,
   SlidersHorizontal,
+  Snowflake,
+  Sprout,
   Star,
+  Tractor,
+  Truck,
+  Users,
+  Wheat,
+  Wrench,
   X,
 } from 'lucide-react';
-import { LOCATION_HUBS, LocationHub, haversineKm } from '../data/catalog';
+import { LOCATION_HUBS, LocationHub, PROVIDER_SERVICE_CATEGORIES, haversineKm } from '../data/catalog';
 import { EXTRA_TRANSLATIONS } from '../data/extraTranslations';
 import { LANGUAGE_LABELS, TranslationBundle } from '../data/i18n';
 import {
@@ -27,17 +41,67 @@ import {
   PriceUnit,
   Review,
   SavedAddress,
+  ServiceBookingDetails,
+  ServiceBookingType,
   ServiceCategory,
   ServiceListing,
   UserPrivateInfo,
   UserProfile,
+  formatBookingDetailsEntries,
   formatSavedAddress,
   formatShortAddress,
+  getBookingTypeForService,
   getFarmerNameForProfile,
 } from '../types/marketplace';
+import { detectDeviceLocation } from '../utils/geolocation';
 import { FindNearbyTractors } from './FindNearbyTractors';
+import {
+  LocationPermissionSection,
+  ServiceFormState,
+  ServiceSpecificBookingFields,
+  buildServiceDetailsPayload,
+  createInitialServiceFormState,
+} from './ServiceBookingForms';
 import { ServiceImage } from './ServiceImage';
+import { VoiceMicButton } from './VoiceInputControl';
 import { WeatherWidget } from './WeatherWidget';
+
+function renderCategoryIcon(catId: string, selected: boolean) {
+  const cls = `w-4 h-4 shrink-0 ${selected ? 'text-white' : 'text-emerald-700'}`;
+  switch (catId) {
+    case 'tractor':
+      return <Tractor className={cls} />;
+    case 'harvester':
+      return <Wheat className={cls} />;
+    case 'jcb':
+    case 'borewell':
+      return <Hammer className={cls} />;
+    case 'machinery':
+    case 'equipment_rental':
+      return <Wrench className={cls} />;
+    case 'drone':
+    case 'spraying':
+      return <Radio className={cls} />;
+    case 'soil_testing':
+      return <FlaskConical className={cls} />;
+    case 'manpower':
+      return <Users className={cls} />;
+    case 'seeds':
+      return <Sprout className={cls} />;
+    case 'land_services':
+      return <Layers className={cls} />;
+    case 'cold_storage':
+      return <Snowflake className={cls} />;
+    case 'crop_sales':
+      return <Truck className={cls} />;
+    case 'cattle_sales':
+      return <HeartHandshake className={cls} />;
+    case 'irrigation':
+      return <Droplets className={cls} />;
+    default:
+      return <Package className={cls} />;
+  }
+}
 
 interface MarketplaceViewProps {
   user: User | null;
@@ -67,6 +131,9 @@ interface MarketplaceViewProps {
     serviceLocation: string;
     farmerLat?: number;
     farmerLng?: number;
+    locationPermissionGranted?: boolean;
+    serviceType?: ServiceBookingType;
+    serviceDetails?: ServiceBookingDetails;
     quantity: number;
     selectedPriceUnit?: PriceUnit;
     selectedUnitPrice?: number;
@@ -158,13 +225,18 @@ export function MarketplaceView({
 
   const [selectedRateUnit, setSelectedRateUnit] = useState<PriceUnit>('hour');
   const [quantityText, setQuantityText] = useState('1');
+  const [serviceFormState, setServiceFormState] = useState<ServiceFormState | null>(null);
   const [notes, setNotes] = useState('');
   const [payNowTestMode, setPayNowTestMode] = useState(false);
   const [bookingSubmitting, setBookingSubmitting] = useState(false);
   const [bookingBanner, setBookingBanner] = useState<string | null>(null);
   const [bookingError, setBookingError] = useState<string | null>(null);
 
-  const parsedQuantity = Math.min(500, Math.max(1, parseInt(quantityText, 10) || 1));
+  const parsedQuantity = useMemo(() => {
+    const n = parseFloat(quantityText);
+    if (!Number.isFinite(n)) return 1;
+    return Math.min(500, Math.max(0.5, Math.round(n * 10) / 10));
+  }, [quantityText]);
 
   const [reportTarget, setReportTarget] = useState<ServiceListing | null>(null);
   const [reportReason, setReportReason] = useState('');
@@ -236,6 +308,27 @@ export function MarketplaceView({
     [services],
   );
 
+  const displayCategories = useMemo(() => {
+    const existingIds = new Set(categories.map((c) => c.id));
+    const extras: ServiceCategory[] = [];
+    visibleServices.forEach((svc) => {
+      if (!existingIds.has(svc.categoryId)) {
+        existingIds.add(svc.categoryId);
+        const opt = PROVIDER_SERVICE_CATEGORIES.find((o) => o.id === svc.categoryId);
+        extras.push({
+          id: svc.categoryId,
+          name: opt?.name || svc.categoryName || svc.categoryId,
+          slug: svc.categoryId,
+          description: opt?.description || svc.categoryName,
+          iconKey: svc.categoryId,
+          isActive: true,
+          sortOrder: categories.length + extras.length + 1,
+        });
+      }
+    });
+    return [...categories, ...extras];
+  }, [categories, visibleServices]);
+
   const enrichedServices = useMemo(() => {
     return visibleServices.map((svc) => {
       const distanceKm = haversineKm(effectiveCenter.lat, effectiveCenter.lng, svc.lat, svc.lng);
@@ -295,6 +388,7 @@ export function MarketplaceView({
     setQuantityText('1');
     setPayNowTestMode(false);
     const chosenAddr = activeAddress ?? farmerAddresses[0] ?? null;
+    setServiceFormState(createInitialServiceFormState(svc, Boolean(chosenAddr)));
     if (chosenAddr) {
       setSelectedBookingAddressId(chosenAddr.id);
       setServiceLocation(formatSavedAddress(chosenAddr));
@@ -308,8 +402,8 @@ export function MarketplaceView({
             ? `${profile.farmerLocation || profile.location}, ${profile.farmerDistrict || profile.district}`
             : selectedHub.name),
       );
-      setFarmerLat(selectedHub.lat);
-      setFarmerLng(selectedHub.lng);
+      setFarmerLat(undefined);
+      setFarmerLng(undefined);
     }
   };
 
@@ -318,34 +412,41 @@ export function MarketplaceView({
     setServiceLocation(formatSavedAddress(addr));
     setFarmerLat(addr.lat);
     setFarmerLng(addr.lng);
+    setServiceFormState((prev) => (prev ? { ...prev, locationPermissionGranted: true } : prev));
     setGpsLocationMsg(null);
     void onSelectAddress(addr).catch((err) => {
       setBookingError(err instanceof Error ? err.message : 'Unable to switch active farm address.');
     });
   };
 
-  const handleCaptureBookingGps = () => {
-    if (!('geolocation' in navigator)) {
-      setGpsLocationMsg(xt.gpsDeniedHint);
-      return;
-    }
+  const handleCaptureBookingGps = async () => {
     setCapturingGps(true);
-    setGpsLocationMsg(null);
-    navigator.geolocation.getCurrentPosition(
-      (pos) => {
-        setFarmerLat(pos.coords.latitude);
-        setFarmerLng(pos.coords.longitude);
-        setCapturingGps(false);
+    setGpsLocationMsg(xt.gpsDetecting);
+    const result = await detectDeviceLocation({
+      lat: effectiveCenter.lat,
+      lng: effectiveCenter.lng,
+    });
+    setCapturingGps(false);
+    if (result.coords) {
+      setFarmerLat(result.coords.lat);
+      setFarmerLng(result.coords.lng);
+      setServiceFormState((prev) =>
+        prev ? { ...prev, locationPermissionGranted: result.source === 'gps' || prev.locationPermissionGranted } : prev,
+      );
+      if (result.source === 'gps') {
         setGpsLocationMsg(
-          `${xt.fieldCoordsSaved}: ${pos.coords.latitude.toFixed(5)}, ${pos.coords.longitude.toFixed(5)}`,
+          `${xt.fieldCoordsSaved}: ${result.coords.lat.toFixed(5)}, ${result.coords.lng.toFixed(5)}`,
         );
-      },
-      () => {
-        setCapturingGps(false);
-        setGpsLocationMsg(xt.gpsDeniedHint);
-      },
-      { enableHighAccuracy: true, timeout: 6000, maximumAge: 60000 },
-    );
+      } else if (result.source === 'network') {
+        setGpsLocationMsg(
+          `${xt.gpsApproximateMsg}${result.cityHint ? ` (${result.cityHint})` : ''}: ${result.coords.lat.toFixed(4)}, ${result.coords.lng.toFixed(4)}`,
+        );
+      } else {
+        setGpsLocationMsg(xt.gpsHubFallbackMsg);
+      }
+    } else {
+      setGpsLocationMsg(xt.gpsDeniedHint);
+    }
   };
 
   const isSignedIn = Boolean(user || profile);
@@ -361,9 +462,29 @@ export function MarketplaceView({
       setBookingError('Please enter or select your farm location (minimum 2 characters).');
       return;
     }
+
+    const activeBookingType = getBookingTypeForService(activeService);
+    const currentFormState =
+      serviceFormState ?? createInitialServiceFormState(activeService, Boolean(activeAddress));
+    const { serviceDetails, validationError } = buildServiceDetailsPayload(
+      activeBookingType,
+      currentFormState,
+      parsedQuantity,
+      selectedRateUnit,
+    );
+    if (validationError) {
+      setBookingError(validationError);
+      return;
+    }
+
     const parsedHour = Math.min(12, Math.max(1, parseInt(timeHour, 10) || 7));
     const parsedMin = Math.min(59, Math.max(0, parseInt(timeMinute, 10) || 0));
     const formattedTime = `${String(parsedHour).padStart(2, '0')}:${String(parsedMin).padStart(2, '0')} ${timePeriod}`;
+
+    const permissionGranted =
+      currentFormState.locationPermissionGranted &&
+      typeof farmerLat === 'number' &&
+      typeof farmerLng === 'number';
 
     setBookingSubmitting(true);
     setBookingError(null);
@@ -373,8 +494,11 @@ export function MarketplaceView({
         scheduledDate,
         scheduledTime: formattedTime,
         serviceLocation: serviceLocation.trim(),
-        farmerLat,
-        farmerLng,
+        farmerLat: permissionGranted ? farmerLat : undefined,
+        farmerLng: permissionGranted ? farmerLng : undefined,
+        locationPermissionGranted: permissionGranted,
+        serviceType: activeBookingType,
+        serviceDetails,
         quantity: parsedQuantity,
         selectedPriceUnit: selectedRateUnit,
         selectedUnitPrice: activeUnitPrice,
@@ -522,14 +646,22 @@ export function MarketplaceView({
           </div>
 
           <div className="mt-6 pt-6 border-t border-[#E2E8E4]">
-            <div className="relative">
-              <Search className="w-4 h-4 text-[#4A5951] absolute left-3.5 top-1/2 -translate-y-1/2" />
-              <input
-                type="search"
-                value={searchQuery}
-                onChange={(e) => setSearchQuery(e.target.value)}
-                placeholder={t.marketplace.searchPlaceholder}
-                className="w-full pl-10 pr-4 py-3 bg-[#F7F9F7] border border-[#E2E8E4] rounded-lg text-sm text-[#111C16] placeholder:text-[#4A5951]/70 focus:outline-none focus:ring-2 focus:ring-emerald-700"
+            <div className="flex flex-col sm:flex-row sm:items-center gap-2">
+              <div className="relative flex-1">
+                <Search className="w-4 h-4 text-[#4A5951] absolute left-3.5 top-1/2 -translate-y-1/2" />
+                <input
+                  type="search"
+                  value={searchQuery}
+                  onChange={(e) => setSearchQuery(e.target.value)}
+                  placeholder={t.marketplace.searchPlaceholder}
+                  className="w-full pl-10 pr-4 py-3 min-h-[46px] bg-[#F7F9F7] border border-[#E2E8E4] rounded-lg text-sm text-[#111C16] placeholder:text-[#4A5951]/70 focus:outline-none focus:ring-2 focus:ring-emerald-700"
+                />
+              </div>
+              <VoiceMicButton
+                language={language}
+                currentValue={searchQuery}
+                onTextChange={setSearchQuery}
+                maxLength={100}
               />
             </div>
 
@@ -610,6 +742,25 @@ export function MarketplaceView({
         onSelectTractor={openServiceDetail}
       />
 
+      {/* Simple 3-Step Farmer Guide */}
+      <section aria-label={xt.easyStepsTitle} className="bg-white border border-[#E2E8E4] rounded-xl p-5">
+        <h2 className="text-sm font-bold text-[#111C16] mb-3">{xt.easyStepsTitle}</h2>
+        <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+          <div className="bg-[#F7F9F7] border border-[#E2E8E4] rounded-lg p-3.5">
+            <div className="text-xs font-bold text-emerald-800">{xt.easyStep1Title}</div>
+            <p className="text-xs text-[#4A5951] mt-1">{xt.easyStep1Desc}</p>
+          </div>
+          <div className="bg-[#F7F9F7] border border-[#E2E8E4] rounded-lg p-3.5">
+            <div className="text-xs font-bold text-emerald-800">{xt.easyStep2Title}</div>
+            <p className="text-xs text-[#4A5951] mt-1">{xt.easyStep2Desc}</p>
+          </div>
+          <div className="bg-[#F7F9F7] border border-[#E2E8E4] rounded-lg p-3.5">
+            <div className="text-xs font-bold text-emerald-800">{xt.easyStep3Title}</div>
+            <p className="text-xs text-[#4A5951] mt-1">{xt.easyStep3Desc}</p>
+          </div>
+        </div>
+      </section>
+
       {/* All Farm Services Section */}
       <section aria-label={xt.allServicesTab} className="space-y-4">
         <div className="flex items-center justify-between">
@@ -619,32 +770,37 @@ export function MarketplaceView({
           </span>
         </div>
 
-        <div className="flex flex-wrap gap-2">
+        <div className="flex flex-wrap gap-2.5">
           <button
             type="button"
             onClick={() => setSelectedCategoryId('all')}
-            className={`px-4 py-2.5 min-h-[42px] text-sm font-medium rounded-lg border transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+            className={`inline-flex items-center gap-2 px-4 py-2.5 min-h-[46px] text-sm font-semibold rounded-lg border transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
               selectedCategoryId === 'all'
                 ? 'bg-emerald-700 text-white border-emerald-700'
-                : 'bg-white text-[#4A5951] border-[#E2E8E4] hover:text-[#111C16] hover:border-slate-300'
+                : 'bg-white text-[#111C16] border-[#E2E8E4] hover:border-emerald-700/40'
             }`}
           >
-            {t.marketplace.allCategories}
+            {renderCategoryIcon('all', selectedCategoryId === 'all')}
+            <span>{t.marketplace.allCategories}</span>
           </button>
-          {categories.map((cat) => (
-            <button
-              key={cat.id}
-              type="button"
-              onClick={() => setSelectedCategoryId(cat.id)}
-              className={`px-4 py-2.5 min-h-[42px] text-sm font-medium rounded-lg border transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
-                selectedCategoryId === cat.id
-                  ? 'bg-emerald-700 text-white border-emerald-700'
-                  : 'bg-white text-[#4A5951] border-[#E2E8E4] hover:text-[#111C16] hover:border-slate-300'
-              }`}
-            >
-              {getCategoryLabel(cat)}
-            </button>
-          ))}
+          {displayCategories.map((cat) => {
+            const active = selectedCategoryId === cat.id;
+            return (
+              <button
+                key={cat.id}
+                type="button"
+                onClick={() => setSelectedCategoryId(cat.id)}
+                className={`inline-flex items-center gap-2 px-4 py-2.5 min-h-[46px] text-sm font-semibold rounded-lg border transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                  active
+                    ? 'bg-emerald-700 text-white border-emerald-700'
+                    : 'bg-white text-[#111C16] border-[#E2E8E4] hover:border-emerald-700/40'
+                }`}
+              >
+                {renderCategoryIcon(cat.id, active)}
+                <span>{getCategoryLabel(cat)}</span>
+              </button>
+            );
+          })}
         </div>
       </section>
 
@@ -1106,7 +1262,16 @@ export function MarketplaceView({
                           <button
                             key={opt.unit}
                             type="button"
-                            onClick={() => setSelectedRateUnit(opt.unit)}
+                            onClick={() => {
+                              setSelectedRateUnit(opt.unit);
+                              if (
+                                opt.unit === 'acre' &&
+                                serviceFormState?.landArea &&
+                                parseFloat(serviceFormState.landArea) >= 0.5
+                              ) {
+                                setQuantityText(serviceFormState.landArea);
+                              }
+                            }}
                             className={`px-2 py-2 rounded-lg border text-xs font-semibold cursor-pointer ${
                               selectedRateUnit === opt.unit
                                 ? 'border-emerald-700 bg-emerald-50 text-emerald-950'
@@ -1143,9 +1308,35 @@ export function MarketplaceView({
                     </div>
                   )}
 
+                  {/* Service-Specific Form Fields */}
+                  {(() => {
+                    const activeBookingType = getBookingTypeForService(activeService);
+                    const currentState =
+                      serviceFormState ??
+                      createInitialServiceFormState(activeService, Boolean(activeAddress));
+                    return (
+                      <ServiceSpecificBookingFields
+                        bookingType={activeBookingType}
+                        service={activeService}
+                        state={currentState}
+                        language={language}
+                        selectedRateUnit={selectedRateUnit}
+                        onChangeState={(patch) =>
+                          setServiceFormState((prev) => ({
+                            ...(prev ?? currentState),
+                            ...patch,
+                          }))
+                        }
+                        onSyncLandAreaToQuantity={(acres) => setQuantityText(acres)}
+                      />
+                    );
+                  })()}
+
                   <div>
                     <label className="block text-xs font-medium text-[#111C16] mb-1">
-                      {t.bookingModal.requiredDate}
+                      {getBookingTypeForService(activeService) === 'machinery'
+                        ? 'Rental Date'
+                        : t.bookingModal.requiredDate}
                     </label>
                     <div className="relative">
                       <Calendar className="w-4 h-4 text-[#4A5951] absolute left-3 top-1/2 -translate-y-1/2" />
@@ -1215,134 +1406,107 @@ export function MarketplaceView({
                     </div>
                   </div>
 
-                  {/* Zepto-style Saved Farm / Land Address Picker + Optional GPS Pin */}
-                  <div className="space-y-2.5">
-                    <div className="flex items-center justify-between gap-2">
-                      <label className="block text-xs font-medium text-[#111C16]">
-                        {t.bookingModal.farmLocation}
+                  {/* Farm Address + Permission-Gated GPS Sharing */}
+                  <LocationPermissionSection
+                    t={t}
+                    language={language}
+                    farmerAddresses={farmerAddresses}
+                    selectedBookingAddressId={selectedBookingAddressId}
+                    serviceLocation={serviceLocation}
+                    farmerLat={farmerLat}
+                    farmerLng={farmerLng}
+                    locationPermissionGranted={
+                      (serviceFormState ??
+                        createInitialServiceFormState(activeService, Boolean(activeAddress)))
+                        .locationPermissionGranted
+                    }
+                    capturingGps={capturingGps}
+                    gpsLocationMsg={gpsLocationMsg}
+                    onOpenAddressBook={() => onOpenAddressBook('add')}
+                    onSelectAddressCard={handleSelectBookingAddressCard}
+                    onChangeServiceLocation={setServiceLocation}
+                    onToggleLocationPermission={(granted) =>
+                      setServiceFormState((prev) =>
+                        prev ? { ...prev, locationPermissionGranted: granted } : prev,
+                      )
+                    }
+                    onCaptureGps={handleCaptureBookingGps}
+                  />
+
+                  {/* Quantity / Duration Stepper (hide redundant acres box when harvester/spraying is already billing per acre) */}
+                  {!(
+                    (getBookingTypeForService(activeService) === 'harvester' ||
+                      getBookingTypeForService(activeService) === 'spraying') &&
+                    selectedRateUnit === 'acre'
+                  ) && (
+                    <div>
+                      <label className="block text-xs font-medium text-[#111C16] mb-1">
+                        {xt.durationAreaLabel} ({getUnitLabel(selectedRateUnit)})
                       </label>
-                      <button
-                        type="button"
-                        onClick={() => onOpenAddressBook('add')}
-                        className="inline-flex items-center gap-1 text-xs font-semibold text-emerald-800 hover:underline cursor-pointer"
-                      >
-                        <Plus className="w-3.5 h-3.5" />
-                        <span>{xt.addFarmAddressBtn}</span>
-                      </button>
-                    </div>
-
-                    {farmerAddresses.length > 0 && (
-                      <div className="space-y-1.5 max-h-40 overflow-y-auto pr-0.5">
-                        {farmerAddresses.map((addr) => {
-                          const selected = selectedBookingAddressId === addr.id;
-                          return (
-                            <button
-                              key={addr.id}
-                              type="button"
-                              onClick={() => handleSelectBookingAddressCard(addr)}
-                              className={`w-full text-left p-2.5 rounded-lg border transition-colors cursor-pointer ${
-                                selected
-                                  ? 'border-emerald-700 bg-emerald-50 ring-1 ring-emerald-700'
-                                  : 'border-[#E2E8E4] bg-white hover:bg-slate-50'
-                              }`}
-                            >
-                              <div className="flex items-center justify-between gap-2">
-                                <span className="text-xs font-bold text-[#111C16]">{addr.label}</span>
-                                {selected && <Check className="w-3.5 h-3.5 text-emerald-700 shrink-0" />}
-                              </div>
-                              <p className="text-[11px] text-[#4A5951] mt-0.5 line-clamp-2">
-                                {formatSavedAddress(addr)}
-                              </p>
-                              {addr.landAreaNote && (
-                                <p className="text-[10px] font-medium text-emerald-800 mt-0.5">
-                                  {addr.landAreaNote}
-                                </p>
-                              )}
-                            </button>
-                          );
-                        })}
+                      <div className="flex items-center gap-2">
+                        <button
+                          type="button"
+                          aria-label="Decrease quantity"
+                          onClick={() => {
+                            const step = selectedRateUnit === 'acre' ? 0.5 : 1;
+                            const next = Math.max(step, Math.round((parsedQuantity - step) * 10) / 10);
+                            setQuantityText(String(next));
+                          }}
+                          className="w-11 h-11 bg-white border border-[#E2E8E4] rounded-lg text-base font-bold text-[#111C16] hover:bg-slate-50 cursor-pointer shrink-0"
+                        >
+                          -
+                        </button>
+                        <input
+                          type="text"
+                          inputMode="decimal"
+                          required
+                          value={quantityText}
+                          onChange={(e) => setQuantityText(e.target.value.replace(/[^0-9.]/g, ''))}
+                          onBlur={() => {
+                            const minQty = selectedRateUnit === 'acre' ? 0.5 : 1;
+                            const normalized = Math.min(
+                              500,
+                              Math.max(minQty, Math.round((parseFloat(quantityText) || 1) * 10) / 10),
+                            );
+                            setQuantityText(String(normalized));
+                          }}
+                          className="w-full px-3 py-2.5 bg-white border border-[#E2E8E4] rounded-lg text-sm text-center font-mono-num"
+                        />
+                        <button
+                          type="button"
+                          aria-label="Increase quantity"
+                          onClick={() => {
+                            const step = selectedRateUnit === 'acre' ? 0.5 : 1;
+                            const next = Math.min(500, Math.round((parsedQuantity + step) * 10) / 10);
+                            setQuantityText(String(next));
+                          }}
+                          className="w-11 h-11 bg-white border border-[#E2E8E4] rounded-lg text-base font-bold text-[#111C16] hover:bg-slate-50 cursor-pointer shrink-0"
+                        >
+                          +
+                        </button>
                       </div>
-                    )}
-
-                    <input
-                      type="text"
-                      required
-                      minLength={2}
-                      maxLength={200}
-                      value={serviceLocation}
-                      onChange={(e) => setServiceLocation(e.target.value)}
-                      placeholder="Survey no., village, taluk, or landmark"
-                      className="w-full px-3 py-2.5 bg-white border border-[#E2E8E4] rounded-lg text-sm"
-                    />
-
-                    <div className="flex items-center justify-between gap-2">
-                      <button
-                        type="button"
-                        disabled={capturingGps}
-                        onClick={handleCaptureBookingGps}
-                        className="inline-flex items-center gap-1 text-xs font-semibold text-emerald-800 hover:underline cursor-pointer"
-                      >
-                        <LocateFixed className="w-3.5 h-3.5" />
-                        <span>{capturingGps ? '...' : xt.useMyFieldLocationBtn}</span>
-                      </button>
-                      {typeof farmerLat === 'number' && typeof farmerLng === 'number' && (
-                        <span className="text-[11px] font-mono-num text-[#4A5951]">
-                          {farmerLat.toFixed(4)}, {farmerLng.toFixed(4)}
-                        </span>
-                      )}
                     </div>
-
-                    {gpsLocationMsg && (
-                      <p className="text-[11px] font-medium text-emerald-800">{gpsLocationMsg}</p>
-                    )}
-                  </div>
+                  )}
 
                   <div>
-                    <label className="block text-xs font-medium text-[#111C16] mb-1">
-                      {xt.durationAreaLabel} ({getUnitLabel(selectedRateUnit)})
-                    </label>
-                    <div className="flex items-center gap-2">
-                      <button
-                        type="button"
-                        aria-label="Decrease quantity"
-                        onClick={() => setQuantityText(String(Math.max(1, parsedQuantity - 1)))}
-                        className="w-11 h-11 bg-white border border-[#E2E8E4] rounded-lg text-base font-bold text-[#111C16] hover:bg-slate-50 cursor-pointer shrink-0"
-                      >
-                        -
-                      </button>
-                      <input
-                        type="text"
-                        inputMode="numeric"
-                        pattern="[0-9]*"
-                        required
-                        value={quantityText}
-                        onChange={(e) => setQuantityText(e.target.value.replace(/[^0-9]/g, ''))}
-                        onBlur={() => {
-                          const normalized = Math.min(500, Math.max(1, parseInt(quantityText, 10) || 1));
-                          setQuantityText(String(normalized));
-                        }}
-                        className="w-full px-3 py-2.5 bg-white border border-[#E2E8E4] rounded-lg text-sm text-center font-mono-num"
+                    <div className="flex flex-wrap items-center justify-between gap-2 mb-1">
+                      <label className="block text-xs font-medium text-[#111C16]">
+                        {t.bookingModal.instructions}
+                      </label>
+                      <VoiceMicButton
+                        compact
+                        language={language}
+                        currentValue={notes}
+                        onTextChange={setNotes}
+                        maxLength={500}
                       />
-                      <button
-                        type="button"
-                        aria-label="Increase quantity"
-                        onClick={() => setQuantityText(String(Math.min(500, parsedQuantity + 1)))}
-                        className="w-11 h-11 bg-white border border-[#E2E8E4] rounded-lg text-base font-bold text-[#111C16] hover:bg-slate-50 cursor-pointer shrink-0"
-                      >
-                        +
-                      </button>
                     </div>
-                  </div>
-
-                  <div>
-                    <label className="block text-xs font-medium text-[#111C16] mb-1">
-                      {t.bookingModal.instructions}
-                    </label>
                     <textarea
                       rows={2}
                       maxLength={500}
                       value={notes}
                       onChange={(e) => setNotes(e.target.value)}
+                      placeholder={xt.voiceHintOptional}
                       className="w-full px-3 py-2 bg-white border border-[#E2E8E4] rounded-lg text-sm resize-none"
                     />
                   </div>
@@ -1385,27 +1549,61 @@ export function MarketplaceView({
                     </div>
 
                     {/* Booking Summary Card */}
-                    <div className="bg-white border border-[#E2E8E4] rounded-lg p-3 space-y-1.5 text-xs">
-                      <div className="font-bold text-[#111C16]">{xt.bookingSummaryTitle}</div>
-                      <div className="flex justify-between text-[#4A5951]">
-                        <span>{getSimpleCardTitle(activeService)}</span>
-                        <span className="font-mono-num">
-                          {parsedQuantity} × ₹{activeUnitPrice.toLocaleString('en-IN')} / {getUnitLabel(selectedRateUnit)}
-                        </span>
-                      </div>
-                      <div className="flex justify-between text-[#4A5951]">
-                        <span>{t.bookingModal.farmLocation}</span>
-                        <span className="truncate max-w-[180px] text-right font-medium text-[#111C16]">
-                          {serviceLocation}
-                        </span>
-                      </div>
-                      <div className="flex items-center justify-between text-sm font-bold text-[#111C16] pt-1.5 border-t border-[#E2E8E4]">
-                        <span>{t.bookingModal.estimatedTotal}</span>
-                        <span className="font-mono-num text-base text-emerald-800">
-                          ₹{(activeUnitPrice * parsedQuantity).toLocaleString('en-IN')}
-                        </span>
-                      </div>
-                    </div>
+                    {(() => {
+                      const activeType = getBookingTypeForService(activeService);
+                      const curState =
+                        serviceFormState ??
+                        createInitialServiceFormState(activeService, Boolean(activeAddress));
+                      const preview = buildServiceDetailsPayload(
+                        activeType,
+                        curState,
+                        parsedQuantity,
+                        selectedRateUnit,
+                      );
+                      const detailEntries = formatBookingDetailsEntries({
+                        serviceDetails: preview.serviceDetails,
+                      });
+                      return (
+                        <div className="bg-white border border-[#E2E8E4] rounded-lg p-3 space-y-1.5 text-xs">
+                          <div className="font-bold text-[#111C16]">{xt.bookingSummaryTitle}</div>
+                          <div className="flex justify-between text-[#4A5951]">
+                            <span>{getSimpleCardTitle(activeService)}</span>
+                            <span className="font-mono-num">
+                              {parsedQuantity} × ₹{activeUnitPrice.toLocaleString('en-IN')} /{' '}
+                              {getUnitLabel(selectedRateUnit)}
+                            </span>
+                          </div>
+                          {detailEntries.map((entry) => (
+                            <div key={entry.label} className="flex justify-between gap-2 text-[#4A5951]">
+                              <span>{entry.label}</span>
+                              <span className="font-medium text-[#111C16] text-right truncate max-w-[190px]">
+                                {entry.value}
+                              </span>
+                            </div>
+                          ))}
+                          <div className="flex justify-between text-[#4A5951]">
+                            <span>{t.bookingModal.farmLocation}</span>
+                            <span className="truncate max-w-[180px] text-right font-medium text-[#111C16]">
+                              {serviceLocation}
+                            </span>
+                          </div>
+                          <div className="flex justify-between text-[#4A5951]">
+                            <span>GPS Sharing</span>
+                            <span className="font-medium text-emerald-800">
+                              {curState.locationPermissionGranted && typeof farmerLat === 'number'
+                                ? 'Permitted (Exact Pin)'
+                                : 'Address Only (Private)'}
+                            </span>
+                          </div>
+                          <div className="flex items-center justify-between text-sm font-bold text-[#111C16] pt-1.5 border-t border-[#E2E8E4]">
+                            <span>{t.bookingModal.estimatedTotal}</span>
+                            <span className="font-mono-num text-base text-emerald-800">
+                              ₹{Math.round(activeUnitPrice * parsedQuantity).toLocaleString('en-IN')}
+                            </span>
+                          </div>
+                        </div>
+                      );
+                    })()}
                   </div>
 
                   <button
@@ -1455,6 +1653,15 @@ export function MarketplaceView({
                 {reportError}
               </div>
             )}
+            <div className="flex justify-end">
+              <VoiceMicButton
+                compact
+                language={language}
+                currentValue={reportReason}
+                onTextChange={setReportReason}
+                maxLength={400}
+              />
+            </div>
             <textarea
               required
               minLength={5}

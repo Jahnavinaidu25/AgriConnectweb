@@ -119,6 +119,8 @@ export interface ExtraTranslations {
   voiceHintOptional: string;
   voiceUnsupported: string;
   voicePermissionDenied: string;
+  voiceOpenNewTab: string;
+  voiceNoMicDevice: string;
   gpsDetecting: string;
   gpsApproximateMsg: string;
   gpsHubFallbackMsg: string;
@@ -130,6 +132,9 @@ export interface ExtraTranslations {
   easyStep2Desc: string;
   easyStep3Title: string;
   easyStep3Desc: string;
+  shareExactGpsCheckbox: string;
+  gpsSharedAllowedNotice: string;
+  gpsPrivateNotice: string;
 }
 
 export const EXTRA_TRANSLATIONS: Record<PreferredLanguage, ExtraTranslations> = {
@@ -244,7 +249,9 @@ export const EXTRA_TRANSLATIONS: Record<PreferredLanguage, ExtraTranslations> = 
     voiceListening: 'Listening... Tap to stop',
     voiceHintOptional: 'Optional: tap mic and speak to fill this box',
     voiceUnsupported: 'Voice typing is not supported on this browser; please type normally.',
-    voicePermissionDenied: 'Mic access declined. You can type normally or enable mic access.',
+    voicePermissionDenied: 'Mic access blocked. Allow Microphone in browser settings or open in a full tab.',
+    voiceOpenNewTab: 'Open full tab for mic',
+    voiceNoMicDevice: 'No microphone found on this device; please type normally.',
     gpsDetecting: 'Finding GPS...',
     gpsApproximateMsg: 'Network location attached',
     gpsHubFallbackMsg: 'Using district hub pin — tap Detect Farm GPS on your mobile outdoors for exact pin.',
@@ -255,6 +262,9 @@ export const EXTRA_TRANSLATIONS: Record<PreferredLanguage, ExtraTranslations> = 
     easyStep2Desc: 'Tap any service box below (Tractor, Harvester, JCB, Drone & more).',
     easyStep3Title: '3. Book & Track',
     easyStep3Desc: 'Choose date, pay on spot or online, and track arrival.',
+    shareExactGpsCheckbox: 'Share my precise GPS coordinates with the assigned provider',
+    gpsSharedAllowedNotice: 'Precise GPS will be shared only with the provider assigned to this booking.',
+    gpsPrivateNotice: 'Precise GPS stays private — only your written farm/village address will be shared.',
   },
   Kannada: {
     bothRoleTitle: 'ಎರಡೂ (ರೈತ ಮತ್ತು ಸೇವಾ ಪೂರೈಕೆದಾರ)',
@@ -367,7 +377,9 @@ export const EXTRA_TRANSLATIONS: Record<PreferredLanguage, ExtraTranslations> = 
     voiceListening: 'ಕೇಳುತ್ತಿದೆ... ನಿಲ್ಲಿಸಲು ಒತ್ತಿ',
     voiceHintOptional: 'ಐಚ್ಛಿಕ: ಮೈಕ್ ಒತ್ತಿ ಮಾತನಾಡುವ ಮೂಲಕ ಬರೆಯಿರಿ',
     voiceUnsupported: 'ಈ ಬ್ರೌಸರ್‌ನಲ್ಲಿ ಧ್ವನಿ ಟೈಪಿಂಗ್ ಲಭ್ಯವಿಲ್ಲ; ದಯವಿಟ್ಟು ಟೈಪ್ ಮಾಡಿ.',
-    voicePermissionDenied: 'ಮೈಕ್ ಅನುಮತಿ ನಿರಾಕರಿಸಲಾಗಿದೆ. ದಯವಿಟ್ಟು ಸಾಮಾನ್ಯವಾಗಿ ಟೈಪ್ ಮಾಡಿ.',
+    voicePermissionDenied: 'ಮೈಕ್ ಅನುಮತಿ ತಡೆಯಲಾಗಿದೆ. ಬ್ರೌಸರ್ ಸೆಟ್ಟಿಂಗ್ಸ್‌ನಲ್ಲಿ ಅನುಮತಿಸಿ ಅಥವಾ ಹೊಸ ಟ್ಯಾಬ್‌ನಲ್ಲಿ ತೆರೆಯಿರಿ.',
+    voiceOpenNewTab: 'ಮೈಕ್‌ಗಾಗಿ ಪೂರ್ಣ ಟ್ಯಾಬ್ ತೆರೆಯಿರಿ',
+    voiceNoMicDevice: 'ಈ ಸಾಧನದಲ್ಲಿ ಮೈಕ್ರೊಫೋನ್ ಕಂಡುಬಂದಿಲ್ಲ; ದಯವಿಟ್ಟು ಟೈಪ್ ಮಾಡಿ.',
     gpsDetecting: 'GPS ಹುಡುಕುತ್ತಿದೆ...',
     gpsApproximateMsg: 'ಅಂದಾಜು ಸ್ಥಳ ಸೇರ್ಪಡೆಯಾಗಿದೆ',
     gpsHubFallbackMsg: 'ಜಿಲ್ಲಾ ಕೇಂದ್ರದ ಪಿನ್ ಬಳಸಲಾಗಿದೆ — ನಿಖರ ಸ್ಥಳಕ್ಕಾಗಿ ಮೊಬೈಲ್ GPS ಬಳಸಿ.',
@@ -378,6 +390,9 @@ export const EXTRA_TRANSLATIONS: Record<PreferredLanguage, ExtraTranslations> = 
     easyStep2Desc: 'ಕೆಳಗಿನ ಟ್ರ್ಯಾಕ್ಟರ್, ಹಾರ್ವೆಸ್ಟರ್, JCB ಅಥವಾ ಇತರ ಸೇವೆ ಒತ್ತಿ.',
     easyStep3Title: '3. ಬುಕ್ ಮಾಡಿ & ಟ್ರ್ಯಾಕ್ ಮಾಡಿ',
     easyStep3Desc: 'ದಿನಾಂಕ ಆರಿಸಿ ಬುಕ್ ಮಾಡಿ, ಸ್ಥಳದಲ್ಲೇ ಅಥವಾ ಆನ್‌ಲೈನ್ ಪಾವತಿಸಿ.',
+    shareExactGpsCheckbox: 'ನಿಯೋಜಿತ ಸೇವಾ ಪೂರೈಕೆದಾರರೊಂದಿಗೆ ನನ್ನ ನಿಖರ GPS ಸ್ಥಳ ಹಂಚಿಕೊಳ್ಳಿ',
+    gpsSharedAllowedNotice: 'ಈ ಬುಕಿಂಗ್‌ಗೆ ನಿಯೋಜಿತ ಪೂರೈಕೆದಾರರಿಗೆ ಮಾತ್ರ ನಿಖರ GPS ಹಂಚಿಕೊಳ್ಳಲಾಗುತ್ತದೆ.',
+    gpsPrivateNotice: 'ನಿಖರ GPS ಗೌಪ್ಯವಾಗಿರುತ್ತದೆ — ನಿಮ್ಮ ಗ್ರಾಮದ ವಿಳಾಸ ಮಾತ್ರ ಹಂಚಿಕೊಳ್ಳಲಾಗುತ್ತದೆ.',
   },
   Hindi: {
     bothRoleTitle: 'दोनों (किसान और सेवा प्रदाता)',
@@ -490,7 +505,9 @@ export const EXTRA_TRANSLATIONS: Record<PreferredLanguage, ExtraTranslations> = 
     voiceListening: 'सुन रहे हैं... रोकने को दबाएं',
     voiceHintOptional: 'वैकल्पिक: माइक दबाकर बोलकर लिखें',
     voiceUnsupported: 'इस ब्राउज़र में बोलकर लिखना उपलब्ध नहीं है; कृपया टाइप करें।',
-    voicePermissionDenied: 'माइक अनुमति नहीं मिली। आप सामान्य रूप से टाइप कर सकते हैं।',
+    voicePermissionDenied: 'माइक अनुमति रुकी हुई है। ब्राउज़र सेटिंग्स में अनुमति दें या नए टैब में खोलें।',
+    voiceOpenNewTab: 'माइक के लिए फुल टैब खोलें',
+    voiceNoMicDevice: 'इस डिवाइस में माइक्रोफ़ोन नहीं मिला; कृपया टाइप करें।',
     gpsDetecting: 'GPS खोज रहे हैं...',
     gpsApproximateMsg: 'अनुमानित स्थान जुड़ा',
     gpsHubFallbackMsg: 'ज़िला केंद्र पिन उपयोग हो रहा है — सटीक स्थान के लिए खेत से GPS दबाएं।',
@@ -501,6 +518,9 @@ export const EXTRA_TRANSLATIONS: Record<PreferredLanguage, ExtraTranslations> = 
     easyStep2Desc: 'नीचे ट्रैक्टर, हार्वेस्टर, JCB, ड्रोन आदि किसी भी सेवा पर दबाएं।',
     easyStep3Title: '3. बुक करें और ट्रैक करें',
     easyStep3Desc: 'तारीख चुनें, नकद या ऑनलाइन भुगतान करें और स्थिति देखें।',
+    shareExactGpsCheckbox: 'असाइन किए गए सेवा प्रदाता के साथ मेरा सटीक GPS स्थान साझा करें',
+    gpsSharedAllowedNotice: 'सटीक GPS केवल इस बुकिंग के सेवा प्रदाता के साथ साझा किया जाएगा।',
+    gpsPrivateNotice: 'सटीक GPS गुप्त रहेगा — केवल आपका लिखा गांव/खेत का पता साझा होगा।',
   },
   Telugu: {
     bothRoleTitle: 'రెండూ (రైతు & సేవా ప్రదాత)',
@@ -613,7 +633,9 @@ export const EXTRA_TRANSLATIONS: Record<PreferredLanguage, ExtraTranslations> = 
     voiceListening: 'వింటోంది... ఆపడానికి నొక్కండి',
     voiceHintOptional: 'ఐచ్ఛికం: మైక్ నొక్కి మాట్లాడి వ్రాయండి',
     voiceUnsupported: 'ఈ బ్రౌజర్‌లో వాయిస్ టైపింగ్ లేదు; దయచేసి టైప్ చేయండి.',
-    voicePermissionDenied: 'మైక్ అనుమతి లేదు. మీరు సాధారణంగా టైప్ చేయవచ్చు.',
+    voicePermissionDenied: 'మైక్ అనుమతి బ్లాక్ అయింది. బ్రౌజర్ సెట్టింగ్స్‌లో అనుమతించండి లేదా పూర్తి ట్యాబ్‌లో తెరవండి.',
+    voiceOpenNewTab: 'మైక్ కోసం పూర్తి ట్యాబ్ తెరవండి',
+    voiceNoMicDevice: 'ఈ పరికరంలో మైక్రోఫోన్ కనుగొనబడలేదు; దయచేసి టైప్ చేయండి.',
     gpsDetecting: 'GPS వెతుకుతోంది...',
     gpsApproximateMsg: 'సుమారు స్థానం జతచేయబడింది',
     gpsHubFallbackMsg: 'జిల్లా కేంద్రం పిన్ ఉపయోగించబడింది — ఖచ్చితమైన స్థానానికి పొలం నుండి GPS నొక్కండి.',
@@ -623,6 +645,9 @@ export const EXTRA_TRANSLATIONS: Record<PreferredLanguage, ExtraTranslations> = 
     easyStep2Title: '2. యంత్రం లేదా సేవ ఎంచుకోండి',
     easyStep2Desc: 'క్రింద ట్రాక్టర్, హార్వెస్టర్, JCB, డ్రోన్ మొదలైనవి ఎంచుకోండి.',
     easyStep3Title: '3. బుక్ చేయండి & ట్రాక్ చేయండి',
-    easyStep3Desc: 'తేదీ ఎంచుకుని బుక్ చేయండి, అక్కడే లేదా ఆన్‌లైన్‌లో చెల్లించండి.',
+    easyStep3Desc: 'తేదీ ఎంచుకుని బుక్ చేయండి, అక్కడే లేదా ఆನ್‌లైన్‌లో చెల్లించండి.',
+    shareExactGpsCheckbox: 'కేటాయించిన సేవా ప్రదాతతో నా ఖచ్చితమైన GPS స్థానం పంచుకోండి',
+    gpsSharedAllowedNotice: 'ఖచ్చితమైన GPS ఈ బుకింగ్ సేవా ప్రదాతతో మాత్రమే పంచుకోబడుతుంది.',
+    gpsPrivateNotice: 'ఖచ్చితమైన GPS గోప్యంగా ఉంటుంది — మీ పొలం/గ్రామ చిరునామా మాత్రమే పంచుకోబడుతుంది.',
   },
 };

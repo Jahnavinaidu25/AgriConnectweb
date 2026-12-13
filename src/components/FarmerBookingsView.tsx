@@ -4,9 +4,11 @@ import {
   CheckCircle2,
   Clock,
   LocateFixed,
+  Lock,
   Map as MapIcon,
   MapPin,
   Phone,
+  ShieldCheck,
   Star,
   Tractor,
   UserCheck,
@@ -26,8 +28,11 @@ import {
   LiveTracking,
   PreferredLanguage,
   ServiceListing,
+  formatBookingDetailsEntries,
 } from '../types/marketplace';
 import { BookingLiveTrackerMap } from './LiveTrackingMap';
+import { VoiceMicButton } from './VoiceInputControl';
+import { detectDeviceLocation } from '../utils/geolocation';
 
 interface FarmerBookingsViewProps {
   t: TranslationBundle;
@@ -186,34 +191,23 @@ export function FarmerBookingsView({
     setActionError(null);
     const fallback = getFallbackTrackingCoords(b);
 
-    const saveFarmerCoords = async (lat: number, lng: number) => {
-      try {
-        await updateFarmerTrackingLocation({
-          booking: b,
-          farmerLat: lat,
-          farmerLng: lng,
-          fallbackProviderLat: fallback.providerLat,
-          fallbackProviderLng: fallback.providerLng,
-        });
-      } catch (err) {
-        setActionError(err instanceof Error ? err.message : 'Unable to update field location.');
-      } finally {
-        setGpsBusyId(null);
-      }
-    };
-
-    if ('geolocation' in navigator) {
-      navigator.geolocation.getCurrentPosition(
-        (pos) => {
-          void saveFarmerCoords(pos.coords.latitude, pos.coords.longitude);
-        },
-        () => {
-          void saveFarmerCoords(fallback.farmerLat, fallback.farmerLng);
-        },
-        { enableHighAccuracy: true, timeout: 4000, maximumAge: 10000 },
-      );
-    } else {
-      await saveFarmerCoords(fallback.farmerLat, fallback.farmerLng);
+    try {
+      const geo = await detectDeviceLocation({
+        lat: fallback.farmerLat,
+        lng: fallback.farmerLng,
+      });
+      const coords = geo.coords ?? { lat: fallback.farmerLat, lng: fallback.farmerLng };
+      await updateFarmerTrackingLocation({
+        booking: b,
+        farmerLat: coords.lat,
+        farmerLng: coords.lng,
+        fallbackProviderLat: fallback.providerLat,
+        fallbackProviderLng: fallback.providerLng,
+      });
+    } catch (err) {
+      setActionError(err instanceof Error ? err.message : 'Unable to update field location.');
+    } finally {
+      setGpsBusyId(null);
     }
   };
 
@@ -373,6 +367,24 @@ export function FarmerBookingsView({
                       <p className="text-xs text-[#4A5951]">{b.equipmentDetails}</p>
                     )}
 
+                    {(() => {
+                      const detailEntries = formatBookingDetailsEntries(b);
+                      if (detailEntries.length === 0) return null;
+                      return (
+                        <div className="flex flex-wrap gap-1.5">
+                          {detailEntries.map((entry) => (
+                            <span
+                              key={entry.label}
+                              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md bg-[#F7F9F7] border border-[#E2E8E4] text-[11px] text-[#111C16]"
+                            >
+                              <span className="text-[#4A5951]">{entry.label}:</span>
+                              <strong className="font-semibold">{entry.value}</strong>
+                            </span>
+                          ))}
+                        </div>
+                      );
+                    })()}
+
                     <div className="flex flex-wrap items-center gap-4 text-xs text-[#4A5951]">
                       <span>
                         {t.bookingModal.provider}:{' '}
@@ -386,9 +398,17 @@ export function FarmerBookingsView({
                       <span className="inline-flex items-center gap-1">
                         <MapPin className="w-3.5 h-3.5" />
                         <span>{b.serviceLocation}</span>
-                        {typeof b.farmerLat === 'number' && typeof b.farmerLng === 'number' && (
-                          <span className="font-mono-num text-emerald-800">
+                        {b.locationPermissionGranted === true &&
+                        typeof b.farmerLat === 'number' &&
+                        typeof b.farmerLng === 'number' ? (
+                          <span className="inline-flex items-center gap-1 font-mono-num text-emerald-800">
+                            <ShieldCheck className="w-3 h-3" />
                             ({b.farmerLat.toFixed(4)}, {b.farmerLng.toFixed(4)})
+                          </span>
+                        ) : (
+                          <span className="inline-flex items-center gap-1 text-[#4A5951]">
+                            <Lock className="w-3 h-3" />
+                            (GPS private)
                           </span>
                         )}
                       </span>
@@ -601,9 +621,18 @@ export function FarmerBookingsView({
             </div>
 
             <div>
-              <label className="block text-xs font-medium text-[#111C16] mb-1">
-                {t.bookingsView.reviewLabel}
-              </label>
+              <div className="flex flex-wrap items-center justify-between gap-2 mb-1">
+                <label className="block text-xs font-medium text-[#111C16]">
+                  {t.bookingsView.reviewLabel}
+                </label>
+                <VoiceMicButton
+                  compact
+                  language={language}
+                  currentValue={comment}
+                  onTextChange={setComment}
+                  maxLength={600}
+                />
+              </div>
               <textarea
                 required
                 minLength={5}

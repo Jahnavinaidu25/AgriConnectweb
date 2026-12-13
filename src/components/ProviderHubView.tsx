@@ -7,12 +7,14 @@ import {
   Globe,
   ImagePlus,
   LocateFixed,
+  Lock,
   MapPin,
   Navigation,
   PauseCircle,
   Phone,
   PlayCircle,
   Plus,
+  ShieldCheck,
   Tractor,
   Trash2,
   Wrench,
@@ -43,12 +45,15 @@ import {
   SavedAddress,
   ServiceListing,
   UserProfile,
+  formatBookingDetailsEntries,
   formatSavedAddress,
   formatShortAddress,
   getProviderNameForProfile,
 } from '../types/marketplace';
 import { FarmLocationPreviewMap } from './LiveTrackingMap';
 import { ServiceImage } from './ServiceImage';
+import { VoiceMicButton } from './VoiceInputControl';
+import { detectDeviceLocation } from '../utils/geolocation';
 
 interface ProviderHubViewProps {
   t: TranslationBundle;
@@ -168,6 +173,8 @@ export function ProviderHubView({
   const [selectedListingAddressId, setSelectedListingAddressId] = useState<string>('');
   const [customLat, setCustomLat] = useState<number | null>(null);
   const [customLng, setCustomLng] = useState<number | null>(null);
+  const [listingGpsLoading, setListingGpsLoading] = useState(false);
+  const [listingGpsMsg, setListingGpsMsg] = useState<string | null>(null);
 
   const [imageKey, setImageKey] = useState('tractor_hero');
   const [photoUrls, setPhotoUrls] = useState<string[]>([]);
@@ -289,6 +296,7 @@ export function ProviderHubView({
     );
     setCustomLat(defaultAddr ? defaultAddr.lat : null);
     setCustomLng(defaultAddr ? defaultAddr.lng : null);
+    setListingGpsMsg(null);
     setImageKey('tractor_hero');
     setPhotoUrls([]);
     setIsAvailable(true);
@@ -324,6 +332,7 @@ export function ProviderHubView({
     );
     setCustomLat(defaultAddr ? defaultAddr.lat : null);
     setCustomLng(defaultAddr ? defaultAddr.lng : null);
+    setListingGpsMsg(null);
     setImageKey(firstCat.imageKey);
     setPhotoUrls([]);
     setIsAvailable(true);
@@ -359,6 +368,7 @@ export function ProviderHubView({
     );
     setCustomLat(svc.lat);
     setCustomLng(svc.lng);
+    setListingGpsMsg(null);
     setImageKey(svc.imageKey);
     setPhotoUrls(svc.photoUrls ?? []);
     setIsAvailable(svc.isAvailable);
@@ -384,18 +394,34 @@ export function ProviderHubView({
     }
   };
 
-  const handleCaptureListingGps = () => {
-    if (!('geolocation' in navigator)) return;
-    navigator.geolocation.getCurrentPosition(
-      (pos) => {
-        setCustomLat(pos.coords.latitude);
-        setCustomLng(pos.coords.longitude);
-      },
-      () => {
-        // leave hub coords cleanly
-      },
-      { enableHighAccuracy: true, timeout: 5000 },
-    );
+  const handleCaptureListingGps = async () => {
+    setListingGpsLoading(true);
+    setListingGpsMsg(xt.gpsDetecting);
+    const chosenAddr = providerAddresses.find((a) => a.id === selectedListingAddressId) ?? null;
+    const fallbackHub =
+      LOCATION_HUBS.find((h) => h.name === hubName) ?? LOCATION_HUBS[0];
+    const result = await detectDeviceLocation({
+      lat: chosenAddr?.lat ?? fallbackHub.lat,
+      lng: chosenAddr?.lng ?? fallbackHub.lng,
+    });
+    setListingGpsLoading(false);
+    if (result.coords) {
+      setCustomLat(result.coords.lat);
+      setCustomLng(result.coords.lng);
+      if (result.source === 'gps') {
+        setListingGpsMsg(
+          `${xt.gpsAttachedMsg}: ${result.coords.lat.toFixed(4)}, ${result.coords.lng.toFixed(4)}`,
+        );
+      } else if (result.source === 'network') {
+        setListingGpsMsg(
+          `${xt.gpsApproximateMsg}${result.cityHint ? ` (${result.cityHint})` : ''}: ${result.coords.lat.toFixed(4)}, ${result.coords.lng.toFixed(4)}`,
+        );
+      } else {
+        setListingGpsMsg(xt.gpsHubFallbackMsg);
+      }
+    } else {
+      setListingGpsMsg(xt.gpsDeniedHint);
+    }
   };
 
   const handleSubmitForm = async (e: React.FormEvent) => {
@@ -553,8 +579,14 @@ export function ProviderHubView({
       profile?.providerDistrict || profile?.district || profile?.location,
     );
     const farmerHub = getHubCoordsForLocation(b.serviceLocation);
-    const farmLat = Number.isFinite(b.farmerLat) ? (b.farmerLat as number) : farmerHub.lat;
-    const farmLng = Number.isFinite(b.farmerLng) ? (b.farmerLng as number) : farmerHub.lng;
+    const hasExactFarmerGps =
+      b.locationPermissionGranted === true &&
+      typeof b.farmerLat === 'number' &&
+      typeof b.farmerLng === 'number' &&
+      Number.isFinite(b.farmerLat) &&
+      Number.isFinite(b.farmerLng);
+    const farmLat = hasExactFarmerGps ? (b.farmerLat as number) : farmerHub.lat;
+    const farmLng = hasExactFarmerGps ? (b.farmerLng as number) : farmerHub.lng;
     const baseProviderLat = matchedSvc?.lat ?? providerHub.lat;
     const baseProviderLng = matchedSvc?.lng ?? providerHub.lng;
     const existing = trackingByBooking[b.id];
@@ -562,10 +594,11 @@ export function ProviderHubView({
       Math.abs(baseProviderLat - farmLat) < 0.002 &&
       Math.abs(baseProviderLng - farmLng) < 0.002;
     return {
+      hasExactFarmerGps,
       providerLat: existing?.providerLat ?? (sameSpot ? baseProviderLat + 0.035 : baseProviderLat),
       providerLng: existing?.providerLng ?? (sameSpot ? baseProviderLng + 0.035 : baseProviderLng),
-      farmerLat: existing?.farmerLat ?? farmLat,
-      farmerLng: existing?.farmerLng ?? farmLng,
+      farmerLat: hasExactFarmerGps ? (existing?.farmerLat ?? farmLat) : farmLat,
+      farmerLng: hasExactFarmerGps ? (existing?.farmerLng ?? farmLng) : farmLng,
     };
   };
 
@@ -574,33 +607,26 @@ export function ProviderHubView({
     setBookingActionError(null);
     const fallback = getCoordsForBooking(b);
 
-    const writeCoords = async (lat: number, lng: number) => {
-      try {
-        await upsertProviderTracking({
-          booking: b,
-          providerLat: lat,
-          providerLng: lng,
-          farmerLat: fallback.farmerLat,
-          farmerLng: fallback.farmerLng,
-          sharingActive: true,
-          statusNote: t.mapTracking.gpsUpdatedNote,
-        });
-        setBookingActionBanner(`${t.mapTracking.sharingGpsNow} (${b.serviceTitle})`);
-      } catch (err) {
-        setBookingActionError(err instanceof Error ? err.message : 'Unable to share location.');
-      } finally {
-        setBusyTrackingId(null);
-      }
-    };
-
-    if ('geolocation' in navigator) {
-      navigator.geolocation.getCurrentPosition(
-        (pos) => void writeCoords(pos.coords.latitude, pos.coords.longitude),
-        () => void writeCoords(fallback.providerLat, fallback.providerLng),
-        { enableHighAccuracy: true, timeout: 4000, maximumAge: 10000 },
-      );
-    } else {
-      await writeCoords(fallback.providerLat, fallback.providerLng);
+    try {
+      const geo = await detectDeviceLocation({
+        lat: fallback.providerLat,
+        lng: fallback.providerLng,
+      });
+      const coords = geo.coords ?? { lat: fallback.providerLat, lng: fallback.providerLng };
+      await upsertProviderTracking({
+        booking: b,
+        providerLat: coords.lat,
+        providerLng: coords.lng,
+        farmerLat: fallback.farmerLat,
+        farmerLng: fallback.farmerLng,
+        sharingActive: true,
+        statusNote: t.mapTracking.gpsUpdatedNote,
+      });
+      setBookingActionBanner(`${t.mapTracking.sharingGpsNow} (${b.serviceTitle})`);
+    } catch (err) {
+      setBookingActionError(err instanceof Error ? err.message : 'Unable to share location.');
+    } finally {
+      setBusyTrackingId(null);
     }
   };
 
@@ -1025,6 +1051,23 @@ export function ProviderHubView({
                         {b.equipmentDetails && (
                           <p className="text-xs text-[#4A5951]">{b.equipmentDetails}</p>
                         )}
+                        {(() => {
+                          const detailEntries = formatBookingDetailsEntries(b);
+                          if (detailEntries.length === 0) return null;
+                          return (
+                            <div className="flex flex-wrap gap-1.5 pt-1">
+                              {detailEntries.map((entry) => (
+                                <span
+                                  key={entry.label}
+                                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md bg-emerald-50 border border-emerald-700/20 text-[11px] text-emerald-950"
+                                >
+                                  <span className="text-[#4A5951]">{entry.label}:</span>
+                                  <strong className="font-semibold">{entry.value}</strong>
+                                </span>
+                              ))}
+                            </div>
+                          );
+                        })()}
                         <div className="text-xs text-[#4A5951] flex flex-wrap gap-x-4 gap-y-1.5 pt-1">
                           <span className="inline-flex items-center gap-1.5">
                             {t.providerView.farmerLabel}:{' '}
@@ -1049,9 +1092,17 @@ export function ProviderHubView({
                           <span className="inline-flex items-center gap-1">
                             <MapPin className="w-3.5 h-3.5 text-emerald-700" />
                             <span>{b.serviceLocation}</span>
-                            <span className="font-mono-num text-[#111C16]">
-                              ({coords.farmerLat.toFixed(4)}, {coords.farmerLng.toFixed(4)})
-                            </span>
+                            {coords.hasExactFarmerGps ? (
+                              <span className="inline-flex items-center gap-1 font-mono-num text-emerald-800">
+                                <ShieldCheck className="w-3 h-3" />
+                                ({coords.farmerLat.toFixed(4)}, {coords.farmerLng.toFixed(4)})
+                              </span>
+                            ) : (
+                              <span className="inline-flex items-center gap-1 text-[#4A5951]">
+                                <Lock className="w-3 h-3" />
+                                (GPS kept private)
+                              </span>
+                            )}
                           </span>
                         </div>
                         {b.notes && (
@@ -1130,37 +1181,48 @@ export function ProviderHubView({
                       </div>
                     </div>
 
-                    {/* Farm Location Map & External Navigation Link (Module 7) */}
+                    {/* Farm Location Map & External Navigation Link (Permission-Gated GPS) */}
                     {b.status !== 'cancelled' && b.status !== 'rejected' && (
                       <div className="pt-3 border-t border-[#E2E8E4] space-y-3">
                         <div className="flex flex-wrap items-center justify-between gap-2">
-                          <button
-                            type="button"
-                            onClick={() =>
-                              setExpandedFarmMapIds((prev) => ({
-                                ...prev,
-                                [b.id]: !isMapExpanded,
-                              }))
-                            }
-                            className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#111C16] hover:underline cursor-pointer"
-                          >
-                            <MapPin className="w-3.5 h-3.5 text-emerald-700" />
-                            <span>
-                              {isMapExpanded ? t.mapTracking.hideMap : t.providerView.locationLabel}
+                          {coords.hasExactFarmerGps ? (
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setExpandedFarmMapIds((prev) => ({
+                                  ...prev,
+                                  [b.id]: !isMapExpanded,
+                                }))
+                              }
+                              className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#111C16] hover:underline cursor-pointer"
+                            >
+                              <MapPin className="w-3.5 h-3.5 text-emerald-700" />
+                              <span>
+                                {isMapExpanded ? t.mapTracking.hideMap : t.providerView.locationLabel}
+                              </span>
+                            </button>
+                          ) : (
+                            <span className="inline-flex items-center gap-1.5 text-xs text-[#4A5951]">
+                              <Lock className="w-3.5 h-3.5 text-[#4A5951]" />
+                              <span>
+                                Farmer shared village/land address only (GPS coordinates private)
+                              </span>
                             </span>
-                          </button>
+                          )}
 
                           <div className="flex flex-wrap items-center gap-2">
-                            <a
-                              href={`https://www.google.com/maps/dir/?api=1&destination=${coords.farmerLat},${coords.farmerLng}`}
-                              target="_blank"
-                              rel="noopener noreferrer"
-                              className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold bg-white border border-emerald-700/30 text-emerald-900 rounded-lg hover:bg-emerald-50"
-                            >
-                              <Navigation className="w-3.5 h-3.5 text-emerald-700" />
-                              <span>{xt.navigateOnMap}</span>
-                              <ExternalLink className="w-3 h-3" />
-                            </a>
+                            {coords.hasExactFarmerGps && (
+                              <a
+                                href={`https://www.google.com/maps/dir/?api=1&destination=${coords.farmerLat},${coords.farmerLng}`}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold bg-white border border-emerald-700/30 text-emerald-900 rounded-lg hover:bg-emerald-50"
+                              >
+                                <Navigation className="w-3.5 h-3.5 text-emerald-700" />
+                                <span>{xt.navigateOnMap}</span>
+                                <ExternalLink className="w-3 h-3" />
+                              </a>
+                            )}
 
                             {(b.status === 'accepted' || b.status === 'active') && (
                               <button
@@ -1186,7 +1248,7 @@ export function ProviderHubView({
                           </div>
                         </div>
 
-                        {isMapExpanded && (
+                        {coords.hasExactFarmerGps && isMapExpanded && (
                           <FarmLocationPreviewMap
                             t={t}
                             lat={coords.farmerLat}
@@ -1286,6 +1348,15 @@ export function ProviderHubView({
             <p className="text-xs text-[#4A5951]">
               {rejectTarget.serviceTitle} — {rejectTarget.farmerName} ({rejectTarget.scheduledDate})
             </p>
+            <div className="flex justify-end">
+              <VoiceMicButton
+                compact
+                language={language}
+                currentValue={rejectReason}
+                onTextChange={setRejectReason}
+                maxLength={300}
+              />
+            </div>
             <textarea
               rows={3}
               maxLength={300}
@@ -1449,6 +1520,23 @@ export function ProviderHubView({
                         setSubcategory(opt.subcategories[0]);
                         setPriceUnit(opt.defaultUnit);
                         setImageKey(opt.imageKey);
+                        if (opt.defaultUnit === 'hour') {
+                          setPricePerHour(String(primaryPrice));
+                          setPricePerAcre('');
+                          setPricePerDay('');
+                        } else if (opt.defaultUnit === 'acre') {
+                          setPricePerAcre(String(primaryPrice));
+                          setPricePerHour('');
+                          setPricePerDay('');
+                        } else if (opt.defaultUnit === 'day') {
+                          setPricePerDay(String(primaryPrice));
+                          setPricePerHour('');
+                          setPricePerAcre('');
+                        } else {
+                          setPricePerHour('');
+                          setPricePerAcre('');
+                          setPricePerDay('');
+                        }
                       }
                     }}
                     className="w-full px-3 py-2 bg-white border border-[#E2E8E4] rounded-lg text-sm"
@@ -1556,7 +1644,17 @@ export function ProviderHubView({
                 </label>
                 <select
                   value={priceUnit}
-                  onChange={(e) => setPriceUnit(e.target.value as PriceUnit)}
+                  onChange={(e) => {
+                    const nextUnit = e.target.value as PriceUnit;
+                    setPriceUnit(nextUnit);
+                    if (nextUnit === 'hour' && Number(pricePerHour) > 0) {
+                      setPrimaryPrice(Number(pricePerHour));
+                    } else if (nextUnit === 'acre' && Number(pricePerAcre) > 0) {
+                      setPrimaryPrice(Number(pricePerAcre));
+                    } else if (nextUnit === 'day' && Number(pricePerDay) > 0) {
+                      setPrimaryPrice(Number(pricePerDay));
+                    }
+                  }}
                   className="w-full px-3 py-2 bg-white border border-[#E2E8E4] rounded-lg text-sm"
                 >
                   {PRICE_UNITS.map((u) => (
@@ -1576,7 +1674,13 @@ export function ProviderHubView({
                   min={1}
                   required
                   value={primaryPrice}
-                  onChange={(e) => setPrimaryPrice(Math.max(1, Number(e.target.value) || 1))}
+                  onChange={(e) => {
+                    const nextVal = Math.max(1, Number(e.target.value) || 1);
+                    setPrimaryPrice(nextVal);
+                    if (priceUnit === 'hour') setPricePerHour(String(nextVal));
+                    if (priceUnit === 'acre') setPricePerAcre(String(nextVal));
+                    if (priceUnit === 'day') setPricePerDay(String(nextVal));
+                  }}
                   className="w-full px-3 py-2 bg-white border border-[#E2E8E4] rounded-lg text-sm font-mono-num"
                 />
               </div>
@@ -1613,11 +1717,12 @@ export function ProviderHubView({
                   </button>
                   <button
                     type="button"
+                    disabled={listingGpsLoading}
                     onClick={handleCaptureListingGps}
-                    className="inline-flex items-center gap-1 text-[11px] font-semibold text-emerald-800 hover:underline cursor-pointer"
+                    className="inline-flex items-center gap-1 text-[11px] font-semibold text-emerald-800 hover:underline disabled:opacity-50 cursor-pointer"
                   >
                     <LocateFixed className="w-3 h-3" />
-                    <span>{xt.useGpsLocation}</span>
+                    <span>{listingGpsLoading ? xt.gpsDetecting : xt.useGpsLocation}</span>
                   </button>
                 </div>
               </div>
@@ -1680,13 +1785,25 @@ export function ProviderHubView({
                     GPS: {customLat.toFixed(4)}, {customLng.toFixed(4)}
                   </p>
                 )}
+                {listingGpsMsg && (
+                  <p className="text-[11px] font-medium text-emerald-800 mt-1">{listingGpsMsg}</p>
+                )}
               </div>
             </div>
 
             <div>
-              <label className="block text-xs font-medium text-[#111C16] mb-1">
-                {t.bookingModal.equipmentSpecs}
-              </label>
+              <div className="flex flex-wrap items-center justify-between gap-2 mb-1">
+                <label className="block text-xs font-medium text-[#111C16]">
+                  {t.bookingModal.equipmentSpecs}
+                </label>
+                <VoiceMicButton
+                  compact
+                  language={language}
+                  currentValue={equipmentDetails}
+                  onTextChange={setEquipmentDetails}
+                  maxLength={300}
+                />
+              </div>
               <input
                 type="text"
                 maxLength={300}
@@ -1698,9 +1815,18 @@ export function ProviderHubView({
             </div>
 
             <div>
-              <label className="block text-xs font-medium text-[#111C16] mb-1">
-                {t.providerForm.descriptionLabel}
-              </label>
+              <div className="flex flex-wrap items-center justify-between gap-2 mb-1">
+                <label className="block text-xs font-medium text-[#111C16]">
+                  {t.providerForm.descriptionLabel}
+                </label>
+                <VoiceMicButton
+                  compact
+                  language={language}
+                  currentValue={description}
+                  onTextChange={setDescription}
+                  maxLength={1000}
+                />
+              </div>
               <textarea
                 rows={3}
                 required

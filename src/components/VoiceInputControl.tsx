@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { Mic, MicOff } from 'lucide-react';
+import { ExternalLink, Mic, MicOff } from 'lucide-react';
 import { EXTRA_TRANSLATIONS } from '../data/extraTranslations';
 import { PreferredLanguage } from '../types/marketplace';
 
@@ -66,15 +66,55 @@ export function VoiceMicButton({
 }: VoiceMicButtonProps) {
   const xt = EXTRA_TRANSLATIONS[language];
   const [listening, setListening] = useState(false);
+  const [requesting, setRequesting] = useState(false);
   const [statusMsg, setStatusMsg] = useState<string | null>(null);
+  const [permissionBlocked, setPermissionBlocked] = useState(false);
+
   const recognitionRef = useRef<SpeechRecognitionInstance | null>(null);
   const latestValueRef = useRef(currentValue);
+  const permStateRef = useRef<'granted' | 'denied' | 'prompt' | 'unknown'>('unknown');
   latestValueRef.current = currentValue;
 
   const isSupported = Boolean(getSpeechRecognitionCtor());
+  const isEmbedded =
+    typeof window !== 'undefined' &&
+    (() => {
+      try {
+        return window.self !== window.top;
+      } catch {
+        return true;
+      }
+    })();
 
   useEffect(() => {
+    let active = true;
+    let permStatus: PermissionStatus | null = null;
+
+    if (typeof navigator !== 'undefined' && navigator.permissions?.query) {
+      navigator.permissions
+        .query({ name: 'microphone' as PermissionName })
+        .then((status) => {
+          if (!active) return;
+          permStatus = status;
+          permStateRef.current = status.state;
+          status.onchange = () => {
+            permStateRef.current = status.state;
+            if (status.state === 'granted') {
+              setPermissionBlocked(false);
+              setStatusMsg(null);
+            }
+          };
+        })
+        .catch(() => {
+          permStateRef.current = 'unknown';
+        });
+    }
+
     return () => {
+      active = false;
+      if (permStatus) {
+        permStatus.onchange = null;
+      }
       try {
         recognitionRef.current?.abort();
       } catch {
@@ -98,19 +138,7 @@ export function VoiceMicButton({
     setListening(false);
   };
 
-  const toggleListening = () => {
-    if (listening) {
-      stopListening();
-      return;
-    }
-
-    const Ctor = getSpeechRecognitionCtor();
-    if (!Ctor) {
-      setStatusMsg(xt.voiceUnsupported);
-      return;
-    }
-
-    setStatusMsg(null);
+  const startRecognitionSession = (Ctor: SpeechRecognitionCtor) => {
     const recognition = new Ctor();
     recognition.lang = SPEECH_LANG_MAP[language] || 'en-IN';
     recognition.continuous = false;
@@ -135,8 +163,13 @@ export function VoiceMicButton({
 
     recognition.onerror = (event: SpeechRecognitionErrorEventLike) => {
       if (event.error === 'not-allowed' || event.error === 'service-not-allowed') {
+        setPermissionBlocked(true);
         setStatusMsg(xt.voicePermissionDenied);
+      } else if (event.error === 'audio-capture') {
+        setPermissionBlocked(false);
+        setStatusMsg(xt.voiceNoMicDevice);
       } else if (event.error !== 'aborted' && event.error !== 'no-speech') {
+        setPermissionBlocked(false);
         setStatusMsg(xt.voiceUnsupported);
       }
       setListening(false);
@@ -159,14 +192,62 @@ export function VoiceMicButton({
     }
   };
 
+  const toggleListening = async () => {
+    if (requesting) return;
+
+    if (listening) {
+      stopListening();
+      return;
+    }
+
+    const Ctor = getSpeechRecognitionCtor();
+    if (!Ctor) {
+      setStatusMsg(xt.voiceUnsupported);
+      return;
+    }
+
+    setStatusMsg(null);
+    setPermissionBlocked(false);
+
+    // If microphone permission is already granted, start speech recognition synchronously
+    // to preserve user-activation gestures across desktop and mobile browsers.
+    if (permStateRef.current === 'granted' || !navigator.mediaDevices?.getUserMedia) {
+      startRecognitionSession(Ctor);
+      return;
+    }
+
+    // Explicitly request mic access via getUserMedia first so the browser shows the
+    // permission prompt cleanly, then release the audio track before SpeechRecognition uses it.
+    setRequesting(true);
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      stream.getTracks().forEach((track) => track.stop());
+      permStateRef.current = 'granted';
+      setPermissionBlocked(false);
+      setRequesting(false);
+      startRecognitionSession(Ctor);
+    } catch (err) {
+      setRequesting(false);
+      const errName = err instanceof DOMException ? err.name : '';
+      if (errName === 'NotFoundError' || errName === 'DevicesNotFoundError') {
+        setPermissionBlocked(false);
+        setStatusMsg(xt.voiceNoMicDevice);
+      } else {
+        setPermissionBlocked(true);
+        setStatusMsg(xt.voicePermissionDenied);
+      }
+    }
+  };
+
   return (
-    <div className="inline-flex flex-col items-end gap-1">
+    <div className="inline-flex flex-col items-end gap-1 max-w-full">
       <button
         type="button"
         onClick={toggleListening}
+        disabled={requesting}
         aria-pressed={listening}
         title={xt.voiceHintOptional}
-        className={`inline-flex items-center gap-1.5 rounded-lg border font-semibold transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
+        className={`inline-flex items-center gap-1.5 rounded-lg border font-semibold transition-colors cursor-pointer whitespace-nowrap shrink-0 disabled:opacity-60 ${
           compact ? 'px-2.5 py-1 text-[11px] min-h-[30px]' : 'px-3 py-1.5 text-xs min-h-[36px]'
         } ${
           listening
@@ -186,7 +267,22 @@ export function VoiceMicButton({
           </>
         )}
       </button>
-      {statusMsg && <span className="text-[11px] text-amber-800">{statusMsg}</span>}
+      {statusMsg && (
+        <div className="flex flex-wrap items-center justify-end gap-2 text-right">
+          <span className="text-[11px] text-amber-800">{statusMsg}</span>
+          {permissionBlocked && isEmbedded && typeof window !== 'undefined' && (
+            <a
+              href={window.location.href}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="inline-flex items-center gap-1 text-[11px] font-bold text-emerald-800 underline hover:text-emerald-900 whitespace-nowrap"
+            >
+              <ExternalLink className="w-3 h-3 shrink-0" />
+              <span>{xt.voiceOpenNewTab}</span>
+            </a>
+          )}
+        </div>
+      )}
     </div>
   );
 }

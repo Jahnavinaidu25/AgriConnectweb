@@ -16,6 +16,7 @@ import {
   combineLandAreaNote,
   splitLandAreaNote,
 } from './FarmAddressFields';
+import { detectDeviceLocation } from '../utils/geolocation';
 
 export interface AddressDraftInput {
   id?: string;
@@ -126,27 +127,30 @@ export function AddressBookModal({
     setMode('form');
   };
 
-  const handleAttachGps = () => {
-    if (!('geolocation' in navigator)) {
-      setGpsMsg(xt.gpsDeniedHint);
-      return;
-    }
+  const handleAttachGps = async () => {
     setGpsLoading(true);
-    setGpsMsg(null);
-    navigator.geolocation.getCurrentPosition(
-      (pos) => {
-        setGpsCoords({ lat: pos.coords.latitude, lng: pos.coords.longitude });
-        setGpsLoading(false);
+    setGpsMsg(xt.gpsDetecting);
+    const matchedHub =
+      LOCATION_HUBS.find((h) => h.district.toLowerCase() === district.trim().toLowerCase()) ??
+      LOCATION_HUBS[0];
+    const result = await detectDeviceLocation({ lat: matchedHub.lat, lng: matchedHub.lng });
+    setGpsLoading(false);
+    if (result.coords) {
+      setGpsCoords(result.coords);
+      if (result.source === 'gps') {
         setGpsMsg(
-          `${xt.gpsAttachedMsg}: ${pos.coords.latitude.toFixed(4)}, ${pos.coords.longitude.toFixed(4)}`,
+          `${xt.gpsAttachedMsg}: ${result.coords.lat.toFixed(4)}, ${result.coords.lng.toFixed(4)}`,
         );
-      },
-      () => {
-        setGpsLoading(false);
-        setGpsMsg(xt.gpsDeniedHint);
-      },
-      { enableHighAccuracy: true, timeout: 6000, maximumAge: 60000 },
-    );
+      } else if (result.source === 'network') {
+        setGpsMsg(
+          `${xt.gpsApproximateMsg}${result.cityHint ? ` (${result.cityHint})` : ''}: ${result.coords.lat.toFixed(4)}, ${result.coords.lng.toFixed(4)}`,
+        );
+      } else {
+        setGpsMsg(xt.gpsHubFallbackMsg);
+      }
+    } else {
+      setGpsMsg(xt.gpsDeniedHint);
+    }
   };
 
   const handleSave = async (e: React.FormEvent) => {

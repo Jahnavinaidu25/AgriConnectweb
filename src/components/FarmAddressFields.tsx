@@ -9,6 +9,7 @@ import {
   clampStr,
   formatSavedAddress,
 } from '../types/marketplace';
+import { VoiceMicButton } from './VoiceInputControl';
 
 export const FARMER_LABEL_PRESETS = ['Home Farm', 'Main Field', 'Leased Plot'] as const;
 export const PROVIDER_LABEL_PRESETS = ['Main Depot', 'Tractor Yard', 'Garage'] as const;
@@ -209,9 +210,18 @@ export function FarmAddressFields({
 
           {roleType === 'farmer' && (
             <div className="sm:col-span-2">
-              <label className="block text-xs font-medium text-[#111C16] mb-1">
-                {xt.cropAccessLabel}
-              </label>
+              <div className="flex flex-wrap items-center justify-between gap-2 mb-1">
+                <label className="block text-xs font-medium text-[#111C16]">
+                  {xt.cropAccessLabel}
+                </label>
+                <VoiceMicButton
+                  compact
+                  language={language}
+                  currentValue={landCropAccess}
+                  onTextChange={onLandCropAccessChange}
+                  maxLength={75}
+                />
+              </div>
               <input
                 type="text"
                 maxLength={75}
@@ -294,9 +304,18 @@ export function FarmAddressFields({
           </div>
 
           <div className="sm:col-span-2">
-            <label className="block text-xs font-medium text-[#111C16] mb-1">
-              {xt.landmarkLabel}
-            </label>
+            <div className="flex flex-wrap items-center justify-between gap-2 mb-1">
+              <label className="block text-xs font-medium text-[#111C16]">
+                {xt.landmarkLabel}
+              </label>
+              <VoiceMicButton
+                compact
+                language={language}
+                currentValue={landmark}
+                onTextChange={onLandmarkChange}
+                maxLength={BLUEPRINT_LIMITS.ADDR_LANDMARK_MAX}
+              />
+            </div>
             <input
               type="text"
               maxLength={BLUEPRINT_LIMITS.ADDR_LANDMARK_MAX}

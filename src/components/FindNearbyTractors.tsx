@@ -20,6 +20,7 @@ import {
   formatShortAddress,
 } from '../types/marketplace';
 import { ServiceImage } from './ServiceImage';
+import { detectDeviceLocation } from '../utils/geolocation';
 
 interface FindNearbyTractorsProps {
   t: TranslationBundle;
@@ -131,25 +132,25 @@ export function FindNearbyTractors({
       });
   }, [services, searchCenter, ratingsByService, tractorCategory, minHp, maxPrice, availableOnly, sortBy]);
 
-  const handleRequestGps = () => {
-    if (!('geolocation' in navigator)) {
-      setGpsNotice(xt.gpsDeniedHint);
-      return;
-    }
+  const handleRequestGps = async () => {
     setGpsLoading(true);
-    setGpsNotice(null);
-    navigator.geolocation.getCurrentPosition(
-      (pos) => {
-        setGpsCoords({ lat: pos.coords.latitude, lng: pos.coords.longitude });
-        setGpsLoading(false);
-      },
-      () => {
-        setGpsCoords(null);
-        setGpsLoading(false);
-        setGpsNotice(xt.gpsDeniedHint);
-      },
-      { enableHighAccuracy: true, timeout: 6000, maximumAge: 60000 },
-    );
+    setGpsNotice(xt.gpsDetecting);
+    const result = await detectDeviceLocation({
+      lat: activeAddress?.lat ?? selectedHub.lat,
+      lng: activeAddress?.lng ?? selectedHub.lng,
+    });
+    setGpsLoading(false);
+    if (result.coords && (result.source === 'gps' || result.source === 'network')) {
+      setGpsCoords(result.coords);
+      setGpsNotice(
+        result.source === 'gps'
+          ? `${xt.gpsAttachedMsg}: ${result.coords.lat.toFixed(4)}, ${result.coords.lng.toFixed(4)}`
+          : `${xt.gpsApproximateMsg}${result.cityHint ? ` (${result.cityHint})` : ''}: ${result.coords.lat.toFixed(4)}, ${result.coords.lng.toFixed(4)}`,
+      );
+    } else {
+      setGpsCoords(null);
+      setGpsNotice(xt.gpsHubFallbackMsg);
+    }
   };
 
   return (
@@ -180,7 +181,7 @@ export function FindNearbyTractors({
             type="button"
             disabled={gpsLoading}
             onClick={handleRequestGps}
-            className={`inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold rounded-lg border transition-colors cursor-pointer ${
+            className={`inline-flex items-center gap-1.5 px-3.5 py-2 min-h-[44px] text-xs font-semibold rounded-lg border transition-colors cursor-pointer ${
               gpsCoords
                 ? 'bg-emerald-700 text-white border-emerald-700'
                 : 'bg-[#F7F9F7] text-[#111C16] border-[#E2E8E4] hover:bg-emerald-50'
@@ -189,7 +190,7 @@ export function FindNearbyTractors({
             <LocateFixed className="w-3.5 h-3.5" />
             <span>
               {gpsLoading
-                ? '...'
+                ? xt.gpsDetecting
                 : gpsCoords
                   ? `${xt.gpsActiveLabel} (${gpsCoords.lat.toFixed(2)}, ${gpsCoords.lng.toFixed(2)})`
                   : xt.useGpsLocation}

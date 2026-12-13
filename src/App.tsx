@@ -80,6 +80,8 @@ import {
   ReportStatus,
   Review,
   SavedAddress,
+  ServiceBookingDetails,
+  ServiceBookingType,
   ServiceCategory,
   ServiceListing,
   UserPrivateInfo,
@@ -89,8 +91,10 @@ import {
   formatSavedAddress,
   formatShortAddress,
   getAllowedRolesForProfile,
+  getBookingTypeForService,
   getFarmerNameForProfile,
   getProviderNameForProfile,
+  sanitizeServiceDetails,
 } from './types/marketplace';
 
 function getStoredLanguage(): PreferredLanguage {
@@ -143,6 +147,26 @@ function writeLocalPhoneWorkspace(phone: string, ws: LocalPhoneWorkspace): void 
   } catch {
     // ignore storage errors
   }
+}
+
+function readAllLocalProviderWorkspaces(): { phoneDigits: string; ws: LocalPhoneWorkspace }[] {
+  const result: { phoneDigits: string; ws: LocalPhoneWorkspace }[] = [];
+  try {
+    for (let i = 0; i < window.localStorage.length; i++) {
+      const k = window.localStorage.key(i);
+      if (!k || !k.startsWith('agriconnect_phone_ws_')) continue;
+      const phoneDigits = k.replace('agriconnect_phone_ws_', '');
+      const raw = window.localStorage.getItem(k);
+      if (!raw) continue;
+      const parsed = JSON.parse(raw) as LocalPhoneWorkspace;
+      if (parsed && parsed.profile) {
+        result.push({ phoneDigits, ws: parsed });
+      }
+    }
+  } catch {
+    // ignore storage errors
+  }
+  return result;
 }
 
 function readFirebaseDemoBookings(uid: string): Booking[] {
@@ -399,9 +423,9 @@ function AgriConnectApp() {
       roleAddrs[0] ||
       null;
     setActiveAddressId(chosen?.id ?? null);
-    setFarmerBookings(ws.bookings);
+    setFarmerBookings(ws.bookings.filter((b) => b.farmerId === ws.profile.uid));
     setProviderServices(ws.services);
-    setProviderBookings(ws.bookings);
+    setProviderBookings(ws.bookings.filter((b) => b.providerId === ws.profile.uid));
     setNotifications(ws.notifications);
     const matchedHub = LOCATION_HUBS.find(
       (h) => h.district === (chosen?.district || ws.profile.district),
@@ -424,12 +448,26 @@ function AgriConnectApp() {
     (dbSvcs: ServiceListing[]): ServiceListing[] => {
       const localWs = !user && activePhone ? readLocalPhoneWorkspace(activePhone) : null;
       const demoProvWs = !user ? readLocalPhoneWorkspace(DEMO_PROVIDER_PHONE) : null;
-      const localSvcs = [
-        ...(localWs?.services ?? []),
-        ...((demoProvWs?.services ?? []).filter(
-          (s) => !(localWs?.services ?? []).some((ls) => ls.id === s.id),
-        )),
-      ];
+      const allLocalProviders = !user ? readAllLocalProviderWorkspaces() : [];
+      const seenLocalIds = new Set<string>();
+      const localSvcs: ServiceListing[] = [];
+
+      const pushUniqueLocal = (list?: ServiceListing[]) => {
+        if (!list) return;
+        for (const s of list) {
+          if (!seenLocalIds.has(s.id)) {
+            seenLocalIds.add(s.id);
+            localSvcs.push(s);
+          }
+        }
+      };
+
+      pushUniqueLocal(localWs?.services);
+      pushUniqueLocal(demoProvWs?.services);
+      for (const entry of allLocalProviders) {
+        pushUniqueLocal(entry.ws.services);
+      }
+
       const localIds = new Set(localSvcs.map((s) => s.id));
       const baseSvcs = [...localSvcs, ...dbSvcs.filter((s) => !localIds.has(s.id))];
       const baseIds = new Set(baseSvcs.map((s) => s.id));
@@ -1341,6 +1379,9 @@ function AgriConnectApp() {
     serviceLocation: string;
     farmerLat?: number;
     farmerLng?: number;
+    locationPermissionGranted?: boolean;
+    serviceType?: ServiceBookingType;
+    serviceDetails?: ServiceBookingDetails;
     quantity: number;
     selectedPriceUnit?: PriceUnit;
     selectedUnitPrice?: number;
@@ -1355,13 +1396,39 @@ function AgriConnectApp() {
     const cleanFarmerName = getFarmerNameForProfile(profile, user?.displayName || 'Farmer');
     const unitPrice = Math.max(0, Number(params.selectedUnitPrice ?? params.service.price) || 0);
     const chosenUnit = params.selectedPriceUnit ?? params.service.priceUnit;
+    const resolvedServiceType = params.serviceType ?? getBookingTypeForService(params.service);
+    const cleanDetails = sanitizeServiceDetails(params.serviceDetails);
+    const permissionGranted = params.locationPermissionGranted === true;
+    const hasPermittedCoords =
+      permissionGranted &&
+      typeof params.farmerLat === 'number' &&
+      typeof params.farmerLng === 'number' &&
+      Number.isFinite(params.farmerLat) &&
+      Number.isFinite(params.farmerLng);
+
+    const detailSnippet = [
+      cleanDetails?.tractorType,
+      cleanDetails?.machineType,
+      cleanDetails?.sprayingType,
+      cleanDetails?.irrigationType,
+      cleanDetails?.workType,
+      cleanDetails?.workerCount ? `${cleanDetails.workerCount} workers` : '',
+      cleanDetails?.cropType,
+      cleanDetails?.landArea ? `${cleanDetails.landArea} acres` : '',
+    ]
+      .filter(Boolean)
+      .slice(0, 3)
+      .join(' · ');
 
     if (!user) {
       const wsPhone = activePhone || privateInfo?.phone || '9999999999';
       const existingWs = readLocalPhoneWorkspace(wsPhone);
       if (!existingWs) return;
       const nowIso = new Date().toISOString();
-      const quantity = Math.max(0.5, Number(params.quantity) || 1);
+      const rawQty = Number(params.quantity);
+      const quantity = Number.isFinite(rawQty)
+        ? Math.max(0.5, Math.min(10000, Math.round(rawQty * 10) / 10))
+        : 1;
       const totalAmount = Math.round(unitPrice * quantity);
       const demoProviderMeta = DEMO_PROVIDER_CONTACTS[params.service.providerId];
       const isStarterOrDemoProv =
@@ -1370,14 +1437,28 @@ function AgriConnectApp() {
       const targetProviderId = isStarterOrDemoProv
         ? `phone_${DEMO_PROVIDER_DIGITS}`
         : params.service.providerId;
+
+      const matchedLocalProvider = !isStarterOrDemoProv
+        ? readAllLocalProviderWorkspaces().find(
+            (entry) =>
+              entry.ws.profile.uid === targetProviderId ||
+              entry.phoneDigits === normalizePhoneDigits(targetProviderId.replace('phone_', '')),
+          )
+        : undefined;
+
       const resolvedProvPhone =
-        demoProviderMeta?.phone || (isStarterOrDemoProv ? DEMO_PROVIDER_PHONE : '');
+        demoProviderMeta?.phone ||
+        matchedLocalProvider?.ws.privateInfo.providerPhone ||
+        matchedLocalProvider?.ws.privateInfo.phone ||
+        (isStarterOrDemoProv ? DEMO_PROVIDER_PHONE : '');
 
       const newBooking: Booking = {
         id: makeId('bkg'),
         serviceId: params.service.id,
         serviceTitle: params.service.title,
         categoryName: params.service.categoryName,
+        serviceType: resolvedServiceType,
+        ...(cleanDetails ? { serviceDetails: cleanDetails } : {}),
         equipmentDetails:
           params.service.equipmentDetails ||
           [params.service.brand, params.service.horsepower ? `${params.service.horsepower} HP` : '']
@@ -1386,9 +1467,8 @@ function AgriConnectApp() {
         farmerId: profile.uid,
         farmerName: cleanFarmerName,
         farmerPhone: privateInfo?.phone || wsPhone,
-        ...(typeof params.farmerLat === 'number' && typeof params.farmerLng === 'number'
-          ? { farmerLat: params.farmerLat, farmerLng: params.farmerLng }
-          : {}),
+        locationPermissionGranted: permissionGranted,
+        ...(hasPermittedCoords ? { farmerLat: params.farmerLat, farmerLng: params.farmerLng } : {}),
         providerId: targetProviderId,
         providerName: params.service.providerName,
         ...(resolvedProvPhone ? { providerPhone: resolvedProvPhone } : {}),
@@ -1414,7 +1494,7 @@ function AgriConnectApp() {
         senderId: profile.uid,
         bookingId: newBooking.id,
         title: `Booking Submitted: ${params.service.title}`,
-        message: `${cleanFarmerName} requested ${params.service.title} on ${params.scheduledDate} (${params.scheduledTime}).`,
+        message: `${cleanFarmerName} requested ${params.service.title}${detailSnippet ? ` (${detailSnippet})` : ''} on ${params.scheduledDate} (${params.scheduledTime}).`,
         type: 'booking_request',
         isRead: false,
         createdAt: nowIso,
@@ -1427,13 +1507,11 @@ function AgriConnectApp() {
       writeLocalPhoneWorkspace(wsPhone, nextWs);
       applyLocalWorkspace(nextWs);
 
-      // Bridge booking & notification to the Provider's local workspace (if different account)
-      const targetProvPhone =
-        isStarterOrDemoProv
-          ? DEMO_PROVIDER_PHONE
-          : targetProviderId.startsWith('phone_')
-            ? targetProviderId.replace('phone_', '')
-            : '';
+      // Route booking & notification ONLY to the exact provider workspace owning the service
+      const targetProvPhone = isStarterOrDemoProv
+        ? DEMO_PROVIDER_PHONE
+        : matchedLocalProvider?.phoneDigits ||
+          (targetProviderId.startsWith('phone_') ? targetProviderId.replace('phone_', '') : '');
       if (targetProvPhone && normalizePhoneDigits(targetProvPhone) !== normalizePhoneDigits(wsPhone)) {
         const provWs =
           readLocalPhoneWorkspace(targetProvPhone) ??
@@ -1443,7 +1521,7 @@ function AgriConnectApp() {
             ...newNotif,
             id: makeId('ntf'),
             recipientId: provWs.profile.uid,
-            title: `New Booking Request: ${params.service.title}`,
+            title: `New ${params.service.categoryName} Request: ${params.service.title}`,
           };
           writeLocalPhoneWorkspace(targetProvPhone, {
             ...provWs,
@@ -1459,9 +1537,12 @@ function AgriConnectApp() {
       if (isAdmin) {
         await ensureServiceDocInFirestore(params.service);
       } else {
-        // Store local demo booking for signed-in Google/Firebase user when starter catalog isn't seeded to Firestore
+        // Store local preview booking for signed-in Firebase user when starter catalog isn't seeded to Firestore
         const nowIso = new Date().toISOString();
-        const quantity = Math.max(0.5, Number(params.quantity) || 1);
+        const rawQty = Number(params.quantity);
+        const quantity = Number.isFinite(rawQty)
+          ? Math.max(0.5, Math.min(10000, Math.round(rawQty * 10) / 10))
+          : 1;
         const totalAmount = Math.round(unitPrice * quantity);
         const demoProviderMeta = DEMO_PROVIDER_CONTACTS[params.service.providerId];
         const newBooking: Booking = {
@@ -1469,6 +1550,8 @@ function AgriConnectApp() {
           serviceId: params.service.id,
           serviceTitle: params.service.title,
           categoryName: params.service.categoryName,
+          serviceType: resolvedServiceType,
+          ...(cleanDetails ? { serviceDetails: cleanDetails } : {}),
           equipmentDetails:
             params.service.equipmentDetails ||
             [params.service.brand, params.service.horsepower ? `${params.service.horsepower} HP` : '']
@@ -1477,9 +1560,8 @@ function AgriConnectApp() {
           farmerId: user.uid,
           farmerName: cleanFarmerName,
           farmerPhone: privateInfo?.phone || 'Not provided',
-          ...(typeof params.farmerLat === 'number' && typeof params.farmerLng === 'number'
-            ? { farmerLat: params.farmerLat, farmerLng: params.farmerLng }
-            : {}),
+          locationPermissionGranted: permissionGranted,
+          ...(hasPermittedCoords ? { farmerLat: params.farmerLat, farmerLng: params.farmerLng } : {}),
           providerId: params.service.providerId,
           providerName: params.service.providerName,
           ...(demoProviderMeta?.phone ? { providerPhone: demoProviderMeta.phone } : {}),
@@ -1512,8 +1594,11 @@ function AgriConnectApp() {
       farmerId: user.uid,
       farmerName: cleanFarmerName,
       farmerPhone: privateInfo?.phone || 'Not provided',
-      farmerLat: params.farmerLat,
-      farmerLng: params.farmerLng,
+      farmerLat: hasPermittedCoords ? params.farmerLat : undefined,
+      farmerLng: hasPermittedCoords ? params.farmerLng : undefined,
+      locationPermissionGranted: permissionGranted,
+      serviceType: resolvedServiceType,
+      serviceDetails: cleanDetails,
       scheduledDate: params.scheduledDate,
       scheduledTime: params.scheduledTime,
       serviceLocation: params.serviceLocation,
@@ -1562,10 +1647,18 @@ function AgriConnectApp() {
       writeLocalPhoneWorkspace(wsPhone, nextWs);
       applyLocalWorkspace(nextWs);
 
-      if (booking.providerId.startsWith('phone_')) {
-        const provDigits = booking.providerId.replace('phone_', '');
+      const matchedProv = readAllLocalProviderWorkspaces().find(
+        (entry) =>
+          entry.ws.profile.uid === booking.providerId ||
+          (booking.providerId.startsWith('phone_') &&
+            entry.phoneDigits === normalizePhoneDigits(booking.providerId.replace('phone_', ''))),
+      );
+      const provDigits =
+        matchedProv?.phoneDigits ||
+        (booking.providerId.startsWith('phone_') ? booking.providerId.replace('phone_', '') : '');
+      if (provDigits && normalizePhoneDigits(provDigits) !== normalizePhoneDigits(wsPhone)) {
         const provWs = readLocalPhoneWorkspace(provDigits);
-        if (provWs && normalizePhoneDigits(provDigits) !== normalizePhoneDigits(wsPhone)) {
+        if (provWs) {
           writeLocalPhoneWorkspace(provDigits, {
             ...provWs,
             bookings: applyCancelToList(provWs.bookings),
@@ -1908,9 +2001,15 @@ function AgriConnectApp() {
       applyLocalWorkspace(nextWs);
 
       // Bridge status update & notification back to the Farmer's local workspace
-      const farmerDigits = booking.farmerId.startsWith('phone_')
-        ? booking.farmerId.replace('phone_', '')
-        : '';
+      const matchedFarmer = readAllLocalProviderWorkspaces().find(
+        (entry) =>
+          entry.ws.profile.uid === booking.farmerId ||
+          (booking.farmerId.startsWith('phone_') &&
+            entry.phoneDigits === normalizePhoneDigits(booking.farmerId.replace('phone_', ''))),
+      );
+      const farmerDigits =
+        matchedFarmer?.phoneDigits ||
+        (booking.farmerId.startsWith('phone_') ? booking.farmerId.replace('phone_', '') : '');
       if (farmerDigits && normalizePhoneDigits(farmerDigits) !== normalizePhoneDigits(wsPhone)) {
         const farmerWs = readLocalPhoneWorkspace(farmerDigits);
         if (farmerWs) {
@@ -2212,7 +2311,7 @@ function AgriConnectApp() {
   if (!otpVerified || !profile) {
     return (
       <LoginGateView
-        key={user?.uid ?? activePhone ?? 'anon'}
+        key={user?.uid || 'guest_gate'}
         user={user}
         existingProfile={profile}
         initialPhone={privateInfo?.phone || activePhone}

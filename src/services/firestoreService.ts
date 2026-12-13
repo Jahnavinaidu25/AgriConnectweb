@@ -33,6 +33,8 @@ import {
   ReportStatus,
   Review,
   SavedAddress,
+  ServiceBookingDetails,
+  ServiceBookingType,
   ServiceCategory,
   ServiceListing,
   UserPrivateInfo,
@@ -40,7 +42,9 @@ import {
   UserRole,
   VerificationStatus,
   clampStr,
+  getBookingTypeForService,
   sanitizeId,
+  sanitizeServiceDetails,
 } from '../types/marketplace';
 
 export function makeId(prefix: string): string {
@@ -666,6 +670,9 @@ export async function createBookingWithNotification(params: {
   farmerPhone: string;
   farmerLat?: number;
   farmerLng?: number;
+  locationPermissionGranted?: boolean;
+  serviceType?: ServiceBookingType;
+  serviceDetails?: ServiceBookingDetails;
   scheduledDate: string;
   scheduledTime: string;
   serviceLocation: string;
@@ -680,19 +687,47 @@ export async function createBookingWithNotification(params: {
   const farmerNotifId = makeId('ntf');
   try {
     const batch = writeBatch(db);
-    const quantity = Math.max(0.5, Math.min(10000, Number(params.quantity) || 1));
+    const rawQty = Number(params.quantity);
+    const quantity = Number.isFinite(rawQty)
+      ? Math.max(0.5, Math.min(10000, Math.round(rawQty * 10) / 10))
+      : 1;
     const unitPrice = Math.max(0, Number(params.selectedUnitPrice ?? params.service.price) || 0);
     const priceUnit = params.selectedPriceUnit ?? params.service.priceUnit;
     const totalAmount = Math.round(unitPrice * quantity);
     const paymentStatus: PaymentStatus = params.payNowTestMode ? 'paid_test' : 'pending';
     const paymentRef = params.payNowTestMode ? `TEST-PAY-${Date.now().toString().slice(-6)}` : 'PAY-ON-SERVICE';
     const deadline = new Date(Date.now() + 12 * 60 * 60 * 1000).toISOString();
+    const resolvedServiceType = params.serviceType ?? getBookingTypeForService(params.service);
+    const cleanDetails = sanitizeServiceDetails(params.serviceDetails);
+    const permissionGranted = params.locationPermissionGranted === true;
+    const hasValidCoords =
+      permissionGranted &&
+      typeof params.farmerLat === 'number' &&
+      typeof params.farmerLng === 'number' &&
+      Number.isFinite(params.farmerLat) &&
+      Number.isFinite(params.farmerLng);
+
+    const detailSnippet = [
+      cleanDetails?.tractorType,
+      cleanDetails?.machineType,
+      cleanDetails?.sprayingType,
+      cleanDetails?.irrigationType,
+      cleanDetails?.workType,
+      cleanDetails?.workerCount ? `${cleanDetails.workerCount} workers` : '',
+      cleanDetails?.cropType,
+      cleanDetails?.landArea ? `${cleanDetails.landArea} acres` : '',
+    ]
+      .filter(Boolean)
+      .slice(0, 3)
+      .join(' · ');
 
     batch.set(doc(db, 'bookings', bookingId), {
       id: bookingId,
       serviceId: params.service.id,
       serviceTitle: clampStr(params.service.title, BLUEPRINT_LIMITS.SERVICE_TITLE_MAX),
       categoryName: clampStr(params.service.categoryName, BLUEPRINT_LIMITS.CATEGORY_NAME_MAX),
+      serviceType: resolvedServiceType,
+      ...(cleanDetails ? { serviceDetails: cleanDetails } : {}),
       equipmentDetails: clampStr(
         params.service.equipmentDetails ||
           [params.service.brand, params.service.horsepower ? `${params.service.horsepower} HP` : '']
@@ -703,9 +738,8 @@ export async function createBookingWithNotification(params: {
       farmerId: params.farmerId,
       farmerName: clampStr(params.farmerName, BLUEPRINT_LIMITS.DISPLAY_NAME_MAX),
       farmerPhone: clampStr(params.farmerPhone || 'Not provided', BLUEPRINT_LIMITS.PHONE_MAX),
-      ...(typeof params.farmerLat === 'number' && typeof params.farmerLng === 'number'
-        ? { farmerLat: params.farmerLat, farmerLng: params.farmerLng }
-        : {}),
+      locationPermissionGranted: permissionGranted,
+      ...(hasValidCoords ? { farmerLat: params.farmerLat, farmerLng: params.farmerLng } : {}),
       providerId: params.service.providerId,
       providerName: clampStr(params.service.providerName, BLUEPRINT_LIMITS.DISPLAY_NAME_MAX),
       scheduledDate: clampStr(params.scheduledDate, 20),
@@ -730,9 +764,9 @@ export async function createBookingWithNotification(params: {
       recipientId: params.service.providerId,
       senderId: params.farmerId,
       bookingId,
-      title: 'New Booking Request',
+      title: clampStr(`New Request — ${params.service.categoryName}`, BLUEPRINT_LIMITS.NOTIFICATION_TITLE_MAX),
       message: clampStr(
-        `${params.farmerName} requested ${params.service.title} for ${params.scheduledDate} (${quantity} ${priceUnit}).`,
+        `${params.farmerName} requested ${params.service.title} (${detailSnippet || `${quantity} ${priceUnit}`}) for ${params.scheduledDate} at ${params.scheduledTime}.`,
         BLUEPRINT_LIMITS.NOTIFICATION_MSG_MAX,
       ),
       type: 'booking_request' as NotificationType,
@@ -1297,15 +1331,26 @@ export async function seedDemoWorkspaceForFirebaseUser(params: {
     if (targetBookings.length > 0) {
       const createBatch = writeBatch(db);
       targetBookings.forEach((b) => {
+        const cleanDetails = sanitizeServiceDetails(b.serviceDetails);
+        const resolvedType =
+          b.serviceType ??
+          getBookingTypeForService({
+            categoryId: '',
+            categoryName: b.categoryName,
+            title: b.serviceTitle,
+          });
         createBatch.set(doc(db, 'bookings', b.id), {
           id: b.id,
           serviceId: b.serviceId,
           serviceTitle: clampStr(b.serviceTitle, BLUEPRINT_LIMITS.SERVICE_TITLE_MAX),
           categoryName: clampStr(b.categoryName, BLUEPRINT_LIMITS.CATEGORY_NAME_MAX),
+          serviceType: resolvedType,
+          ...(cleanDetails ? { serviceDetails: cleanDetails } : {}),
           equipmentDetails: clampStr(b.equipmentDetails ?? '', BLUEPRINT_LIMITS.EQUIPMENT_MAX),
           farmerId: uid,
           farmerName: clampStr(b.farmerName, BLUEPRINT_LIMITS.DISPLAY_NAME_MAX),
           farmerPhone: clampStr(b.farmerPhone, BLUEPRINT_LIMITS.PHONE_MAX),
+          locationPermissionGranted: b.locationPermissionGranted ?? true,
           ...(typeof b.farmerLat === 'number' && typeof b.farmerLng === 'number'
             ? { farmerLat: b.farmerLat, farmerLng: b.farmerLng }
             : {}),
@@ -1428,15 +1473,26 @@ export async function seedDemoWorkspaceForFirebaseUser(params: {
     const createBatch = writeBatch(db);
     bookableDemos.forEach((b) => {
       const matchedSvc = liveServices.find((s) => s.id === b.serviceId);
+      const cleanDetails = sanitizeServiceDetails(b.serviceDetails);
+      const resolvedType =
+        b.serviceType ??
+        getBookingTypeForService({
+          categoryId: matchedSvc?.categoryId ?? '',
+          categoryName: b.categoryName,
+          title: b.serviceTitle,
+        });
       createBatch.set(doc(db, 'bookings', b.id), {
         id: b.id,
         serviceId: b.serviceId,
         serviceTitle: clampStr(b.serviceTitle, BLUEPRINT_LIMITS.SERVICE_TITLE_MAX),
         categoryName: clampStr(b.categoryName, BLUEPRINT_LIMITS.CATEGORY_NAME_MAX),
+        serviceType: resolvedType,
+        ...(cleanDetails ? { serviceDetails: cleanDetails } : {}),
         equipmentDetails: clampStr(b.equipmentDetails ?? '', BLUEPRINT_LIMITS.EQUIPMENT_MAX),
         farmerId: uid,
         farmerName: clampStr(farmerName || 'Ramesh Gowda', BLUEPRINT_LIMITS.DISPLAY_NAME_MAX),
         farmerPhone: clampStr(farmerPhone || '+91 98450 11111', BLUEPRINT_LIMITS.PHONE_MAX),
+        locationPermissionGranted: b.locationPermissionGranted ?? true,
         ...(typeof b.farmerLat === 'number' && typeof b.farmerLng === 'number'
           ? { farmerLat: b.farmerLat, farmerLng: b.farmerLng }
           : {}),
@@ -1577,8 +1633,10 @@ export async function upsertProviderTracking(params: {
   const safeNote = clampStr(statusNote, 120);
   const safeProvLat = clampLat(providerLat);
   const safeProvLng = clampLng(providerLng);
-  const safeFarmLat = clampLat(farmerLat);
-  const safeFarmLng = clampLng(farmerLng);
+  const hubFallback = getHubCoordsForLocation(booking.serviceLocation);
+  const canShareFarmerCoords = booking.locationPermissionGranted === true;
+  const safeFarmLat = clampLat(canShareFarmerCoords ? farmerLat : hubFallback.lat, hubFallback.lat);
+  const safeFarmLng = clampLat(canShareFarmerCoords ? farmerLng : hubFallback.lng, hubFallback.lng);
 
   if (!auth.currentUser || booking.providerId.startsWith('demo_provider_')) {
     const existing = readLocalTracking(booking.id);

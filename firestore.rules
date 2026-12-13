@@ -204,6 +204,25 @@ service cloud.firestore {
         && data.updatedAt is timestamp;
     }
 
+    function isValidServiceDetails(details) {
+      return details is map
+        && details.keys().hasOnly([
+          'tractorType', 'machineType', 'workerCount', 'workType',
+          'cropType', 'landArea', 'sprayingType', 'irrigationType',
+          'requirements', 'durationText'
+        ])
+        && (!('tractorType' in details) || (details.tractorType is string && details.tractorType.size() <= 80))
+        && (!('machineType' in details) || (details.machineType is string && details.machineType.size() <= 80))
+        && (!('workerCount' in details) || (details.workerCount is number && details.workerCount >= 1 && details.workerCount <= 500))
+        && (!('workType' in details) || (details.workType is string && details.workType.size() <= 80))
+        && (!('cropType' in details) || (details.cropType is string && details.cropType.size() <= 80))
+        && (!('landArea' in details) || (details.landArea is number && details.landArea >= 0 && details.landArea <= 5000))
+        && (!('sprayingType' in details) || (details.sprayingType is string && details.sprayingType.size() <= 80))
+        && (!('irrigationType' in details) || (details.irrigationType is string && details.irrigationType.size() <= 80))
+        && (!('requirements' in details) || (details.requirements is string && details.requirements.size() <= 300))
+        && (!('durationText' in details) || (details.durationText is string && details.durationText.size() <= 60));
+    }
+
     function isValidBooking(data) {
       return data.keys().hasAll([
           'id', 'serviceId', 'serviceTitle', 'categoryName', 'farmerId', 'farmerName',
@@ -213,9 +232,9 @@ service cloud.firestore {
           'responseDeadlineAt', 'createdAt', 'updatedAt'
         ])
         && data.keys().hasOnly([
-          'id', 'serviceId', 'serviceTitle', 'categoryName', 'equipmentDetails',
-          'farmerId', 'farmerName', 'farmerPhone', 'farmerLat', 'farmerLng',
-          'providerId', 'providerName', 'providerPhone', 'providerPhotoUrl',
+          'id', 'serviceId', 'serviceTitle', 'categoryName', 'serviceType', 'serviceDetails',
+          'equipmentDetails', 'farmerId', 'farmerName', 'farmerPhone', 'farmerLat', 'farmerLng',
+          'locationPermissionGranted', 'providerId', 'providerName', 'providerPhone', 'providerPhotoUrl',
           'scheduledDate', 'scheduledTime', 'serviceLocation', 'quantity',
           'priceUnit', 'unitPrice', 'totalAmount', 'paymentStatus', 'paymentRef',
           'status', 'rejectionReason', 'notes', 'hasReview',
@@ -225,12 +244,16 @@ service cloud.firestore {
         && isValidId(data.serviceId)
         && data.serviceTitle is string && data.serviceTitle.size() >= 1 && data.serviceTitle.size() <= 140
         && data.categoryName is string && data.categoryName.size() >= 1 && data.categoryName.size() <= 80
+        && (!('serviceType' in data) || data.serviceType in ['tractor', 'machinery', 'labour', 'harvester', 'spraying', 'irrigation', 'other'])
+        && (!('serviceDetails' in data) || isValidServiceDetails(data.serviceDetails))
         && (!('equipmentDetails' in data) || (data.equipmentDetails is string && data.equipmentDetails.size() <= 300))
         && isValidId(data.farmerId)
         && data.farmerName is string && data.farmerName.size() >= 1 && data.farmerName.size() <= 100
         && data.farmerPhone is string && data.farmerPhone.size() <= 24
         && (!('farmerLat' in data) || (data.farmerLat is number && data.farmerLat >= -90 && data.farmerLat <= 90))
         && (!('farmerLng' in data) || (data.farmerLng is number && data.farmerLng >= -180 && data.farmerLng <= 180))
+        && (!('locationPermissionGranted' in data) || data.locationPermissionGranted is bool)
+        && (!('locationPermissionGranted' in data) || data.locationPermissionGranted == true || (!('farmerLat' in data) && !('farmerLng' in data)))
         && isValidId(data.providerId)
         && data.providerName is string && data.providerName.size() >= 1 && data.providerName.size() <= 100
         && (!('providerPhone' in data) || (data.providerPhone is string && data.providerPhone.size() <= 24))

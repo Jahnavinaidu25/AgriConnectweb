@@ -1,6 +1,6 @@
 {
   "name": "AgriConnect",
   "description": "Agricultural services marketplace connecting farmers with verified machinery, skilled labour, drone, soil testing, and storage providers.",
-  "requestFramePermissions": [],
+  "requestFramePermissions": ["microphone", "geolocation"],
   "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
 }
