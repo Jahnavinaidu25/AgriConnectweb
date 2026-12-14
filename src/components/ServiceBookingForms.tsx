@@ -1,7 +1,23 @@
-import { Check, LocateFixed, Lock, MapPin, Plus, ShieldCheck } from 'lucide-react';
+import { useState } from 'react';
+import {
+  AlertCircle,
+  Check,
+  LocateFixed,
+  Lock,
+  MapPin,
+  Plus,
+  ShieldCheck,
+} from 'lucide-react';
+import {
+  INDIA_STATES,
+  KARNATAKA_DISTRICTS,
+  LOCATION_HUBS,
+  isKarnatakaDistrict,
+} from '../data/catalog';
 import { EXTRA_TRANSLATIONS } from '../data/extraTranslations';
 import { TranslationBundle } from '../data/i18n';
 import {
+  BLUEPRINT_LIMITS,
   PreferredLanguage,
   PriceUnit,
   SavedAddress,
@@ -10,6 +26,7 @@ import {
   ServiceListing,
   formatSavedAddress,
 } from '../types/marketplace';
+import { FarmLocationPickerMap } from './LiveTrackingMap';
 import { VoiceMicButton } from './VoiceInputControl';
 
 export interface ServiceFormState {
@@ -350,27 +367,32 @@ export function ServiceSpecificBookingFields({
     onChangeState({ workerCount: String(next) });
   };
 
+  const boxClass =
+    'bg-white dark:bg-[#131D17] border border-emerald-700/25 dark:border-emerald-500/30 rounded-lg p-3.5 space-y-3';
+  const headingClass =
+    'text-xs font-bold text-emerald-900 dark:text-emerald-300 uppercase tracking-wide';
+  const labelClass = 'block text-xs font-medium text-[#111C16] dark:text-[#EDF5EF] mb-1';
+  const subLabelClass = 'text-[11px] font-medium text-[#4A5951] dark:text-[#9BB0A3]';
+  const fieldClass =
+    'w-full px-3 py-2.5 bg-[#F7F9F7] dark:bg-[#101914] border border-[#E2E8E4] dark:border-[#26362C] rounded-lg text-sm text-[#111C16] dark:text-[#EDF5EF] placeholder:text-slate-400 dark:placeholder:text-slate-500';
+  const stepperBtnClass =
+    'w-10 h-10 bg-[#F7F9F7] dark:bg-[#101914] border border-[#E2E8E4] dark:border-[#26362C] rounded-lg font-bold text-[#111C16] dark:text-[#EDF5EF] hover:bg-slate-100 dark:hover:bg-[#1E2E24] cursor-pointer shrink-0';
+
   if (bookingType === 'tractor') {
     return (
-      <div className="bg-white border border-emerald-700/25 rounded-lg p-3.5 space-y-3">
+      <div className={boxClass}>
         <div className="flex items-center justify-between gap-2">
-          <span className="text-xs font-bold text-emerald-900 uppercase tracking-wide">
-            Tractor Booking Details
-          </span>
+          <span className={headingClass}>Tractor Booking Details</span>
           {service.horsepower ? (
-            <span className="text-[11px] font-semibold text-[#4A5951]">
-              {service.horsepower} HP Listed
-            </span>
+            <span className={subLabelClass}>{service.horsepower} HP Listed</span>
           ) : null}
         </div>
         <div>
-          <label className="block text-xs font-medium text-[#111C16] mb-1">
-            Tractor Type *
-          </label>
+          <label className={labelClass}>Tractor Type *</label>
           <select
             value={state.tractorType}
             onChange={(e) => onChangeState({ tractorType: e.target.value })}
-            className="w-full px-3 py-2.5 bg-[#F7F9F7] border border-[#E2E8E4] rounded-lg text-sm text-[#111C16]"
+            className={fieldClass}
           >
             {TRACTOR_TYPE_OPTIONS.map((opt) => (
               <option key={opt} value={opt}>
@@ -381,9 +403,7 @@ export function ServiceSpecificBookingFields({
         </div>
         {state.tractorType === 'Other / Custom' && (
           <div>
-            <label className="block text-xs font-medium text-[#111C16] mb-1">
-              Specify Tractor Model / HP *
-            </label>
+            <label className={labelClass}>Specify Tractor Model / HP *</label>
             <input
               type="text"
               required
@@ -391,7 +411,7 @@ export function ServiceSpecificBookingFields({
               value={state.tractorTypeCustom}
               onChange={(e) => onChangeState({ tractorTypeCustom: e.target.value })}
               placeholder="e.g., 55 HP 4WD with 7-ft Rotavator"
-              className="w-full px-3 py-2 bg-[#F7F9F7] border border-[#E2E8E4] rounded-lg text-sm"
+              className={fieldClass}
             />
           </div>
         )}
@@ -401,21 +421,17 @@ export function ServiceSpecificBookingFields({
 
   if (bookingType === 'machinery') {
     return (
-      <div className="bg-white border border-emerald-700/25 rounded-lg p-3.5 space-y-3">
+      <div className={boxClass}>
         <div className="flex items-center justify-between gap-2">
-          <span className="text-xs font-bold text-emerald-900 uppercase tracking-wide">
-            Machinery Rental Details
-          </span>
-          <span className="text-[11px] font-medium text-[#4A5951]">{service.categoryName}</span>
+          <span className={headingClass}>Machinery Rental Details</span>
+          <span className={subLabelClass}>{service.categoryName}</span>
         </div>
         <div>
-          <label className="block text-xs font-medium text-[#111C16] mb-1">
-            Machine Type *
-          </label>
+          <label className={labelClass}>Machine Type *</label>
           <select
             value={state.machineType}
             onChange={(e) => onChangeState({ machineType: e.target.value })}
-            className="w-full px-3 py-2.5 bg-[#F7F9F7] border border-[#E2E8E4] rounded-lg text-sm text-[#111C16]"
+            className={fieldClass}
           >
             {MACHINE_TYPE_OPTIONS.map((opt) => (
               <option key={opt} value={opt}>
@@ -426,9 +442,7 @@ export function ServiceSpecificBookingFields({
         </div>
         {state.machineType === 'Other / Custom' && (
           <div>
-            <label className="block text-xs font-medium text-[#111C16] mb-1">
-              Specify Machine Name / Attachment *
-            </label>
+            <label className={labelClass}>Specify Machine Name / Attachment *</label>
             <input
               type="text"
               required
@@ -436,7 +450,7 @@ export function ServiceSpecificBookingFields({
               value={state.machineTypeCustom}
               onChange={(e) => onChangeState({ machineTypeCustom: e.target.value })}
               placeholder="e.g., Chaff cutter, post-hole digger, or trencher"
-              className="w-full px-3 py-2 bg-[#F7F9F7] border border-[#E2E8E4] rounded-lg text-sm"
+              className={fieldClass}
             />
           </div>
         )}
@@ -446,23 +460,19 @@ export function ServiceSpecificBookingFields({
 
   if (bookingType === 'labour') {
     return (
-      <div className="bg-white border border-emerald-700/25 rounded-lg p-3.5 space-y-3">
+      <div className={boxClass}>
         <div className="flex items-center justify-between gap-2">
-          <span className="text-xs font-bold text-emerald-900 uppercase tracking-wide">
-            Labour Crew Details
-          </span>
-          <span className="text-[11px] font-medium text-[#4A5951]">Team Booking</span>
+          <span className={headingClass}>Labour Crew Details</span>
+          <span className={subLabelClass}>Team Booking</span>
         </div>
         <div>
-          <label className="block text-xs font-medium text-[#111C16] mb-1">
-            Number of Workers Needed *
-          </label>
+          <label className={labelClass}>Number of Workers Needed *</label>
           <div className="flex items-center gap-2">
             <button
               type="button"
               aria-label="Decrease workers"
               onClick={() => stepWorkers(-1)}
-              className="w-10 h-10 bg-[#F7F9F7] border border-[#E2E8E4] rounded-lg font-bold text-[#111C16] hover:bg-slate-100 cursor-pointer shrink-0"
+              className={stepperBtnClass}
             >
               -
             </button>
@@ -476,26 +486,24 @@ export function ServiceSpecificBookingFields({
                 const n = Math.min(200, Math.max(1, parseInt(state.workerCount, 10) || 1));
                 onChangeState({ workerCount: String(n) });
               }}
-              className="w-full px-3 py-2 bg-[#F7F9F7] border border-[#E2E8E4] rounded-lg text-sm text-center font-mono-num"
+              className={`${fieldClass} text-center font-mono-num py-2`}
             />
             <button
               type="button"
               aria-label="Increase workers"
               onClick={() => stepWorkers(1)}
-              className="w-10 h-10 bg-[#F7F9F7] border border-[#E2E8E4] rounded-lg font-bold text-[#111C16] hover:bg-slate-100 cursor-pointer shrink-0"
+              className={stepperBtnClass}
             >
               +
             </button>
           </div>
         </div>
         <div>
-          <label className="block text-xs font-medium text-[#111C16] mb-1">
-            Work Type *
-          </label>
+          <label className={labelClass}>Work Type *</label>
           <select
             value={state.workType}
             onChange={(e) => onChangeState({ workType: e.target.value })}
-            className="w-full px-3 py-2.5 bg-[#F7F9F7] border border-[#E2E8E4] rounded-lg text-sm text-[#111C16]"
+            className={fieldClass}
           >
             {WORK_TYPE_OPTIONS.map((opt) => (
               <option key={opt} value={opt}>
@@ -506,9 +514,7 @@ export function ServiceSpecificBookingFields({
         </div>
         {state.workType === 'Other / Custom' && (
           <div>
-            <label className="block text-xs font-medium text-[#111C16] mb-1">
-              Specify Farm Work *
-            </label>
+            <label className={labelClass}>Specify Farm Work *</label>
             <input
               type="text"
               required
@@ -516,7 +522,7 @@ export function ServiceSpecificBookingFields({
               value={state.workTypeCustom}
               onChange={(e) => onChangeState({ workTypeCustom: e.target.value })}
               placeholder="e.g., Banana desuckering or ginger bed mulching"
-              className="w-full px-3 py-2 bg-[#F7F9F7] border border-[#E2E8E4] rounded-lg text-sm"
+              className={fieldClass}
             />
           </div>
         )}
@@ -526,21 +532,17 @@ export function ServiceSpecificBookingFields({
 
   if (bookingType === 'harvester') {
     return (
-      <div className="bg-white border border-emerald-700/25 rounded-lg p-3.5 space-y-3">
+      <div className={boxClass}>
         <div className="flex items-center justify-between gap-2">
-          <span className="text-xs font-bold text-emerald-900 uppercase tracking-wide">
-            Harvester Booking Details
-          </span>
-          <span className="text-[11px] font-medium text-[#4A5951]">Crop & Acreage</span>
+          <span className={headingClass}>Harvester Booking Details</span>
+          <span className={subLabelClass}>Crop & Acreage</span>
         </div>
         <div>
-          <label className="block text-xs font-medium text-[#111C16] mb-1">
-            Crop Type *
-          </label>
+          <label className={labelClass}>Crop Type *</label>
           <select
             value={state.cropType}
             onChange={(e) => onChangeState({ cropType: e.target.value })}
-            className="w-full px-3 py-2.5 bg-[#F7F9F7] border border-[#E2E8E4] rounded-lg text-sm text-[#111C16]"
+            className={fieldClass}
           >
             {CROP_TYPE_OPTIONS.map((opt) => (
               <option key={opt} value={opt}>
@@ -551,9 +553,7 @@ export function ServiceSpecificBookingFields({
         </div>
         {state.cropType === 'Other / Custom' && (
           <div>
-            <label className="block text-xs font-medium text-[#111C16] mb-1">
-              Enter Crop Name *
-            </label>
+            <label className={labelClass}>Enter Crop Name *</label>
             <input
               type="text"
               required
@@ -561,20 +561,18 @@ export function ServiceSpecificBookingFields({
               value={state.cropTypeCustom}
               onChange={(e) => onChangeState({ cropTypeCustom: e.target.value })}
               placeholder="e.g., Green gram, sunflower, or jowar"
-              className="w-full px-3 py-2 bg-[#F7F9F7] border border-[#E2E8E4] rounded-lg text-sm"
+              className={fieldClass}
             />
           </div>
         )}
         <div>
-          <label className="block text-xs font-medium text-[#111C16] mb-1">
-            Land Area to Harvest (Acres) *
-          </label>
+          <label className={labelClass}>Land Area to Harvest (Acres) *</label>
           <div className="flex items-center gap-2">
             <button
               type="button"
               aria-label="Decrease acres"
               onClick={() => stepLand(-0.5)}
-              className="w-10 h-10 bg-[#F7F9F7] border border-[#E2E8E4] rounded-lg font-bold text-[#111C16] hover:bg-slate-100 cursor-pointer shrink-0"
+              className={stepperBtnClass}
             >
               -
             </button>
@@ -588,13 +586,13 @@ export function ServiceSpecificBookingFields({
                 const n = Math.min(500, Math.max(0.5, Math.round((parseFloat(state.landArea) || 1) * 10) / 10));
                 handleLandChange(String(n));
               }}
-              className="w-full px-3 py-2 bg-[#F7F9F7] border border-[#E2E8E4] rounded-lg text-sm text-center font-mono-num"
+              className={`${fieldClass} text-center font-mono-num py-2`}
             />
             <button
               type="button"
               aria-label="Increase acres"
               onClick={() => stepLand(0.5)}
-              className="w-10 h-10 bg-[#F7F9F7] border border-[#E2E8E4] rounded-lg font-bold text-[#111C16] hover:bg-slate-100 cursor-pointer shrink-0"
+              className={stepperBtnClass}
             >
               +
             </button>
@@ -606,21 +604,17 @@ export function ServiceSpecificBookingFields({
 
   if (bookingType === 'spraying') {
     return (
-      <div className="bg-white border border-emerald-700/25 rounded-lg p-3.5 space-y-3">
+      <div className={boxClass}>
         <div className="flex items-center justify-between gap-2">
-          <span className="text-xs font-bold text-emerald-900 uppercase tracking-wide">
-            Spraying Service Details
-          </span>
-          <span className="text-[11px] font-medium text-[#4A5951]">Drone & Sprayer</span>
+          <span className={headingClass}>Spraying Service Details</span>
+          <span className={subLabelClass}>Drone & Sprayer</span>
         </div>
         <div>
-          <label className="block text-xs font-medium text-[#111C16] mb-1">
-            Spraying Type *
-          </label>
+          <label className={labelClass}>Spraying Type *</label>
           <select
             value={state.sprayingType}
             onChange={(e) => onChangeState({ sprayingType: e.target.value })}
-            className="w-full px-3 py-2.5 bg-[#F7F9F7] border border-[#E2E8E4] rounded-lg text-sm text-[#111C16]"
+            className={fieldClass}
           >
             {SPRAYING_TYPE_OPTIONS.map((opt) => (
               <option key={opt} value={opt}>
@@ -630,13 +624,11 @@ export function ServiceSpecificBookingFields({
           </select>
         </div>
         <div>
-          <label className="block text-xs font-medium text-[#111C16] mb-1">
-            Crop Type *
-          </label>
+          <label className={labelClass}>Crop Type *</label>
           <select
             value={state.cropType}
             onChange={(e) => onChangeState({ cropType: e.target.value })}
-            className="w-full px-3 py-2.5 bg-[#F7F9F7] border border-[#E2E8E4] rounded-lg text-sm text-[#111C16]"
+            className={fieldClass}
           >
             {CROP_TYPE_OPTIONS.map((opt) => (
               <option key={opt} value={opt}>
@@ -647,9 +639,7 @@ export function ServiceSpecificBookingFields({
         </div>
         {state.cropType === 'Other / Custom' && (
           <div>
-            <label className="block text-xs font-medium text-[#111C16] mb-1">
-              Enter Crop Name *
-            </label>
+            <label className={labelClass}>Enter Crop Name *</label>
             <input
               type="text"
               required
@@ -657,20 +647,18 @@ export function ServiceSpecificBookingFields({
               value={state.cropTypeCustom}
               onChange={(e) => onChangeState({ cropTypeCustom: e.target.value })}
               placeholder="e.g., Chilli, cotton, or tomato"
-              className="w-full px-3 py-2 bg-[#F7F9F7] border border-[#E2E8E4] rounded-lg text-sm"
+              className={fieldClass}
             />
           </div>
         )}
         <div>
-          <label className="block text-xs font-medium text-[#111C16] mb-1">
-            Land Area to Spray (Acres) *
-          </label>
+          <label className={labelClass}>Land Area to Spray (Acres) *</label>
           <div className="flex items-center gap-2">
             <button
               type="button"
               aria-label="Decrease spray acres"
               onClick={() => stepLand(-0.5)}
-              className="w-10 h-10 bg-[#F7F9F7] border border-[#E2E8E4] rounded-lg font-bold text-[#111C16] hover:bg-slate-100 cursor-pointer shrink-0"
+              className={stepperBtnClass}
             >
               -
             </button>
@@ -684,13 +672,13 @@ export function ServiceSpecificBookingFields({
                 const n = Math.min(500, Math.max(0.5, Math.round((parseFloat(state.landArea) || 1) * 10) / 10));
                 handleLandChange(String(n));
               }}
-              className="w-full px-3 py-2 bg-[#F7F9F7] border border-[#E2E8E4] rounded-lg text-sm text-center font-mono-num"
+              className={`${fieldClass} text-center font-mono-num py-2`}
             />
             <button
               type="button"
               aria-label="Increase spray acres"
               onClick={() => stepLand(0.5)}
-              className="w-10 h-10 bg-[#F7F9F7] border border-[#E2E8E4] rounded-lg font-bold text-[#111C16] hover:bg-slate-100 cursor-pointer shrink-0"
+              className={stepperBtnClass}
             >
               +
             </button>
@@ -702,21 +690,17 @@ export function ServiceSpecificBookingFields({
 
   if (bookingType === 'irrigation') {
     return (
-      <div className="bg-white border border-emerald-700/25 rounded-lg p-3.5 space-y-3">
+      <div className={boxClass}>
         <div className="flex items-center justify-between gap-2">
-          <span className="text-xs font-bold text-emerald-900 uppercase tracking-wide">
-            Irrigation Service Details
-          </span>
-          <span className="text-[11px] font-medium text-[#4A5951]">Water Setup</span>
+          <span className={headingClass}>Irrigation Service Details</span>
+          <span className={subLabelClass}>Water Setup</span>
         </div>
         <div>
-          <label className="block text-xs font-medium text-[#111C16] mb-1">
-            Irrigation Type *
-          </label>
+          <label className={labelClass}>Irrigation Type *</label>
           <select
             value={state.irrigationType}
             onChange={(e) => onChangeState({ irrigationType: e.target.value })}
-            className="w-full px-3 py-2.5 bg-[#F7F9F7] border border-[#E2E8E4] rounded-lg text-sm text-[#111C16]"
+            className={fieldClass}
           >
             {IRRIGATION_TYPE_OPTIONS.map((opt) => (
               <option key={opt} value={opt}>
@@ -726,21 +710,19 @@ export function ServiceSpecificBookingFields({
           </select>
         </div>
         <div>
-          <label className="block text-xs font-medium text-[#111C16] mb-1">
-            Field Area (Acres)
-          </label>
+          <label className={labelClass}>Field Area (Acres)</label>
           <input
             type="text"
             inputMode="decimal"
             value={state.landArea}
             onChange={(e) => handleLandChange(e.target.value)}
             placeholder="e.g., 2.5"
-            className="w-full px-3 py-2 bg-[#F7F9F7] border border-[#E2E8E4] rounded-lg text-sm font-mono-num"
+            className={`${fieldClass} font-mono-num py-2`}
           />
         </div>
         <div>
           <div className="flex flex-wrap items-center justify-between gap-2 mb-1">
-            <label className="block text-xs font-medium text-[#111C16]">
+            <label className="block text-xs font-medium text-[#111C16] dark:text-[#EDF5EF]">
               Irrigation Requirements (Water Source, Pipe / Pump HP) *
             </label>
             <VoiceMicButton
@@ -759,7 +741,7 @@ export function ServiceSpecificBookingFields({
             value={state.requirements}
             onChange={(e) => onChangeState({ requirements: e.target.value })}
             placeholder={`e.g., 5 HP borewell, 16mm drip lines for 2 acres (${xt.voiceSpeakBtn})`}
-            className="w-full px-3 py-2 bg-[#F7F9F7] border border-[#E2E8E4] rounded-lg text-sm resize-none"
+            className={`${fieldClass} resize-none py-2`}
           />
         </div>
       </div>
@@ -768,20 +750,16 @@ export function ServiceSpecificBookingFields({
 
   // Tailored requirements for Soil Testing, Seeds, Cold Storage, Crop Sales, Cattle Sales
   return (
-    <div className="bg-white border border-emerald-700/25 rounded-lg p-3.5 space-y-3">
+    <div className={boxClass}>
       <div className="flex items-center justify-between gap-2">
-        <span className="text-xs font-bold text-emerald-900 uppercase tracking-wide">
-          {service.categoryName} Details
-        </span>
+        <span className={headingClass}>{service.categoryName} Details</span>
       </div>
       <div>
-        <label className="block text-xs font-medium text-[#111C16] mb-1">
-          Crop / Produce / Sample Focus
-        </label>
+        <label className={labelClass}>Crop / Produce / Sample Focus</label>
         <select
           value={state.cropType}
           onChange={(e) => onChangeState({ cropType: e.target.value })}
-          className="w-full px-3 py-2.5 bg-[#F7F9F7] border border-[#E2E8E4] rounded-lg text-sm text-[#111C16]"
+          className={fieldClass}
         >
           {CROP_TYPE_OPTIONS.map((opt) => (
             <option key={opt} value={opt}>
@@ -797,12 +775,12 @@ export function ServiceSpecificBookingFields({
           value={state.cropTypeCustom}
           onChange={(e) => onChangeState({ cropTypeCustom: e.target.value })}
           placeholder="Specify crop, produce, or livestock type"
-          className="w-full px-3 py-2 bg-[#F7F9F7] border border-[#E2E8E4] rounded-lg text-sm"
+          className={`${fieldClass} py-2`}
         />
       )}
       <div>
         <div className="flex flex-wrap items-center justify-between gap-2 mb-1">
-          <label className="block text-xs font-medium text-[#111C16]">
+          <label className="block text-xs font-medium text-[#111C16] dark:text-[#EDF5EF]">
             Specific Service Requirements (Optional)
           </label>
           <VoiceMicButton
@@ -819,7 +797,7 @@ export function ServiceSpecificBookingFields({
           value={state.requirements}
           onChange={(e) => onChangeState({ requirements: e.target.value })}
           placeholder="e.g., Variety, storage days, sample count, or pickup instructions"
-          className="w-full px-3 py-2 bg-[#F7F9F7] border border-[#E2E8E4] rounded-lg text-sm resize-none"
+          className={`${fieldClass} resize-none py-2`}
         />
       </div>
     </div>
@@ -831,17 +809,26 @@ interface LocationPermissionSectionProps {
   language: PreferredLanguage;
   farmerAddresses: SavedAddress[];
   selectedBookingAddressId: string;
+  serviceState?: string;
+  serviceDistrict?: string;
   serviceLocation: string;
   farmerLat?: number;
   farmerLng?: number;
   locationPermissionGranted: boolean;
   capturingGps: boolean;
   gpsLocationMsg: string | null;
+  gpsError?: string | null;
+  gpsConfirmed?: boolean;
+  resolvingAddress?: boolean;
   onOpenAddressBook: () => void;
   onSelectAddressCard: (addr: SavedAddress) => void;
+  onChangeServiceState?: (val: string) => void;
+  onChangeServiceDistrict?: (val: string) => void;
   onChangeServiceLocation: (val: string) => void;
   onToggleLocationPermission: (granted: boolean) => void;
   onCaptureGps: () => void;
+  onMapCoordsChange?: (coords: { lat: number; lng: number }) => void;
+  onConfirmMapLocation?: () => void;
 }
 
 export function LocationPermissionSection({
@@ -849,31 +836,54 @@ export function LocationPermissionSection({
   language,
   farmerAddresses,
   selectedBookingAddressId,
+  serviceState = 'Karnataka',
+  serviceDistrict = 'Mandya',
   serviceLocation,
   farmerLat,
   farmerLng,
   locationPermissionGranted,
   capturingGps,
   gpsLocationMsg,
+  gpsError,
+  gpsConfirmed = false,
+  resolvingAddress = false,
   onOpenAddressBook,
   onSelectAddressCard,
+  onChangeServiceState,
+  onChangeServiceDistrict,
   onChangeServiceLocation,
   onToggleLocationPermission,
   onCaptureGps,
+  onMapCoordsChange,
+  onConfirmMapLocation,
 }: LocationPermissionSectionProps) {
   const xt = EXTRA_TRANSLATIONS[language];
+  const [showPickerMap, setShowPickerMap] = useState(false);
   const hasCoords = typeof farmerLat === 'number' && typeof farmerLng === 'number';
+  const isKarnataka = serviceState === 'Karnataka';
+  const fallbackHub =
+    LOCATION_HUBS.find((h) => h.district.toLowerCase() === serviceDistrict.trim().toLowerCase()) ??
+    LOCATION_HUBS[0];
+
+  const handleStateChange = (nextState: string) => {
+    onChangeServiceState?.(nextState);
+    if (nextState === 'Karnataka' && !isKarnatakaDistrict(serviceDistrict)) {
+      onChangeServiceDistrict?.('Mandya');
+    } else if (nextState !== 'Karnataka' && isKarnatakaDistrict(serviceDistrict)) {
+      onChangeServiceDistrict?.('');
+    }
+  };
 
   return (
-    <div className="space-y-2.5">
+    <div className="space-y-3">
       <div className="flex items-center justify-between gap-2">
-        <label className="block text-xs font-medium text-[#111C16]">
+        <label className="block text-xs font-medium text-[#111C16] dark:text-[#EDF5EF]">
           {t.bookingModal.farmLocation} *
         </label>
         <button
           type="button"
           onClick={onOpenAddressBook}
-          className="inline-flex items-center gap-1 text-xs font-semibold text-emerald-800 hover:underline cursor-pointer"
+          className="inline-flex items-center gap-1 text-xs font-semibold text-emerald-800 dark:text-emerald-400 hover:underline cursor-pointer"
         >
           <Plus className="w-3.5 h-3.5" />
           <span>{xt.addFarmAddressBtn}</span>
@@ -891,19 +901,23 @@ export function LocationPermissionSection({
                 onClick={() => onSelectAddressCard(addr)}
                 className={`w-full text-left p-2.5 rounded-lg border transition-colors cursor-pointer ${
                   selected
-                    ? 'border-emerald-700 bg-emerald-50 ring-1 ring-emerald-700'
-                    : 'border-[#E2E8E4] bg-white hover:bg-slate-50'
+                    ? 'border-emerald-700 bg-emerald-50 ring-1 ring-emerald-700 dark:border-emerald-500 dark:bg-emerald-950/40 dark:ring-emerald-500'
+                    : 'border-[#E2E8E4] dark:border-[#26362C] bg-white dark:bg-[#131D17] hover:bg-slate-50 dark:hover:bg-[#1A2820]'
                 }`}
               >
                 <div className="flex items-center justify-between gap-2">
-                  <span className="text-xs font-bold text-[#111C16]">{addr.label}</span>
-                  {selected && <Check className="w-3.5 h-3.5 text-emerald-700 shrink-0" />}
+                  <span className="text-xs font-bold text-[#111C16] dark:text-[#EDF5EF]">
+                    {addr.label}
+                  </span>
+                  {selected && (
+                    <Check className="w-3.5 h-3.5 text-emerald-700 dark:text-emerald-400 shrink-0" />
+                  )}
                 </div>
-                <p className="text-[11px] text-[#4A5951] mt-0.5 line-clamp-2">
+                <p className="text-[11px] text-[#4A5951] dark:text-[#9BB0A3] mt-0.5 line-clamp-2">
                   {formatSavedAddress(addr)}
                 </p>
                 {addr.landAreaNote && (
-                  <p className="text-[10px] font-medium text-emerald-800 mt-0.5">
+                  <p className="text-[10px] font-medium text-emerald-800 dark:text-emerald-300 mt-0.5">
                     {addr.landAreaNote}
                   </p>
                 )}
@@ -913,11 +927,67 @@ export function LocationPermissionSection({
         </div>
       )}
 
+      {/* State & Karnataka 31 Districts Selector */}
+      {(onChangeServiceState || onChangeServiceDistrict) && (
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+          <div>
+            <label className="block text-[11px] font-medium text-[#4A5951] dark:text-[#9BB0A3] mb-1">
+              {xt.stateLabel}
+            </label>
+            <select
+              value={serviceState}
+              onChange={(e) => handleStateChange(e.target.value)}
+              className="w-full px-3 py-2 bg-white dark:bg-[#131D17] border border-[#E2E8E4] dark:border-[#26362C] rounded-lg text-xs text-[#111C16] dark:text-[#EDF5EF]"
+            >
+              {INDIA_STATES.map((st) => (
+                <option key={st} value={st}>
+                  {st}
+                </option>
+              ))}
+            </select>
+          </div>
+          <div>
+            <label className="block text-[11px] font-medium text-[#4A5951] dark:text-[#9BB0A3] mb-1">
+              {xt.districtLabel} *
+            </label>
+            {isKarnataka ? (
+              <select
+                required
+                value={isKarnatakaDistrict(serviceDistrict) ? serviceDistrict : ''}
+                onChange={(e) => onChangeServiceDistrict?.(e.target.value)}
+                className="w-full px-3 py-2 bg-white dark:bg-[#131D17] border border-[#E2E8E4] dark:border-[#26362C] rounded-lg text-xs text-[#111C16] dark:text-[#EDF5EF]"
+              >
+                <option value="" disabled>
+                  {xt.selectDistrictPlaceholder}
+                </option>
+                {KARNATAKA_DISTRICTS.map((dist) => (
+                  <option key={dist} value={dist}>
+                    {dist}
+                  </option>
+                ))}
+              </select>
+            ) : (
+              <input
+                type="text"
+                required
+                maxLength={BLUEPRINT_LIMITS.DISTRICT_MAX}
+                value={serviceDistrict}
+                onChange={(e) => onChangeServiceDistrict?.(e.target.value)}
+                placeholder={xt.districtPlaceholderOther}
+                className="w-full px-3 py-2 bg-white dark:bg-[#131D17] border border-[#E2E8E4] dark:border-[#26362C] rounded-lg text-xs text-[#111C16] dark:text-[#EDF5EF]"
+              />
+            )}
+          </div>
+        </div>
+      )}
+
       <div className="space-y-1.5">
         <div className="flex items-center justify-between gap-2">
-          <span className="text-[11px] text-[#4A5951] flex items-center gap-1">
-            <MapPin className="w-3 h-3 text-emerald-700" />
-            Manual Village / Survey Location
+          <span className="text-[11px] text-[#4A5951] dark:text-[#9BB0A3] flex items-center gap-1">
+            <MapPin className="w-3 h-3 text-emerald-700 dark:text-emerald-400" />
+            <span>
+              {xt.villageLabel} / {xt.surveyNoLabel}
+            </span>
           </span>
           <VoiceMicButton
             compact
@@ -935,35 +1005,82 @@ export function LocationPermissionSection({
           value={serviceLocation}
           onChange={(e) => onChangeServiceLocation(e.target.value)}
           placeholder="Survey no., village, taluk, or landmark"
-          className="w-full px-3 py-2.5 bg-white border border-[#E2E8E4] rounded-lg text-sm"
+          className="w-full px-3 py-2.5 bg-white dark:bg-[#131D17] border border-[#E2E8E4] dark:border-[#26362C] rounded-lg text-sm text-[#111C16] dark:text-[#EDF5EF] placeholder:text-slate-400 dark:placeholder:text-slate-500"
         />
       </div>
 
-      {/* Permission-Gated GPS Sharing Box */}
-      <div className="bg-white border border-[#E2E8E4] rounded-lg p-3 space-y-2">
+      {/* Live GPS Detection, Interactive Map Pin Adjustment & Permission Box */}
+      <div className="bg-white dark:bg-[#131D17] border border-[#E2E8E4] dark:border-[#26362C] rounded-lg p-3 space-y-2.5">
         <div className="flex flex-wrap items-center justify-between gap-2">
-          <button
-            type="button"
-            disabled={capturingGps}
-            onClick={onCaptureGps}
-            className="inline-flex items-center gap-1.5 px-2.5 py-1.5 bg-emerald-50 border border-emerald-700/30 rounded-md text-xs font-semibold text-emerald-800 hover:bg-emerald-100 cursor-pointer min-h-[34px]"
-          >
-            <LocateFixed className="w-3.5 h-3.5" />
-            <span>{capturingGps ? xt.gpsDetecting : xt.useMyFieldLocationBtn}</span>
-          </button>
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              disabled={capturingGps}
+              onClick={() => {
+                setShowPickerMap(true);
+                onCaptureGps();
+              }}
+              className="inline-flex items-center gap-1.5 px-2.5 py-1.5 bg-emerald-50 dark:bg-emerald-950/60 border border-emerald-700/30 dark:border-emerald-500/40 rounded-md text-xs font-semibold text-emerald-800 dark:text-emerald-300 hover:bg-emerald-100 dark:hover:bg-emerald-900/50 cursor-pointer min-h-[34px] disabled:opacity-50"
+            >
+              <LocateFixed className="w-3.5 h-3.5" />
+              <span>{capturingGps ? xt.gpsDetecting : xt.detectLocationBtn}</span>
+            </button>
+
+            {onMapCoordsChange && !hasCoords && (
+              <button
+                type="button"
+                onClick={() => {
+                  setShowPickerMap((prev) => !prev);
+                  if (!showPickerMap) {
+                    onMapCoordsChange({ lat: fallbackHub.lat, lng: fallbackHub.lng });
+                  }
+                }}
+                className="inline-flex items-center gap-1 px-2.5 py-1.5 bg-[#F7F9F7] dark:bg-[#101914] border border-[#E2E8E4] dark:border-[#26362C] rounded-md text-xs font-medium text-[#111C16] dark:text-[#EDF5EF] hover:bg-slate-100 dark:hover:bg-[#1E2E24] cursor-pointer min-h-[34px]"
+              >
+                <MapPin className="w-3.5 h-3.5 text-emerald-700 dark:text-emerald-400" />
+                <span>{t.mapTracking.trackOnMap}</span>
+              </button>
+            )}
+          </div>
+
           {hasCoords && (
-            <span className="text-[11px] font-mono-num text-[#4A5951]">
+            <span className="text-[11px] font-mono-num text-[#4A5951] dark:text-[#9BB0A3]">
               {farmerLat.toFixed(4)}, {farmerLng.toFixed(4)}
             </span>
           )}
         </div>
 
-        <label className="flex items-start gap-2 text-xs text-[#111C16] cursor-pointer pt-1">
+        {gpsError && (
+          <div
+            role="alert"
+            className="p-2.5 bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-800/60 rounded-md text-[11px] text-amber-900 dark:text-amber-200 flex items-start gap-1.5"
+          >
+            <AlertCircle className="w-3.5 h-3.5 text-amber-700 dark:text-amber-400 shrink-0 mt-0.5" />
+            <span>{gpsError}</span>
+          </div>
+        )}
+
+        {onMapCoordsChange && (hasCoords || showPickerMap) && (
+          <FarmLocationPickerMap
+            t={t}
+            language={language}
+            lat={hasCoords ? farmerLat : fallbackHub.lat}
+            lng={hasCoords ? farmerLng : fallbackHub.lng}
+            label={serviceLocation || serviceDistrict || t.mapTracking.farmerPinLabel}
+            confirmed={gpsConfirmed}
+            resolvingAddress={resolvingAddress}
+            onCoordsChange={onMapCoordsChange}
+            onConfirmLocation={onConfirmMapLocation}
+            heightClass="h-[190px]"
+          />
+        )}
+
+        <label className="flex items-start gap-2 text-xs text-[#111C16] dark:text-[#EDF5EF] cursor-pointer pt-1">
           <input
             type="checkbox"
             checked={locationPermissionGranted}
             onChange={(e) => onToggleLocationPermission(e.target.checked)}
-            className="mt-0.5 rounded border-slate-300 text-emerald-700 focus:ring-emerald-700"
+            className="mt-0.5 rounded border-slate-300 dark:border-[#26362C] text-emerald-700 focus:ring-emerald-700"
           />
           <span className="leading-snug">{xt.shareExactGpsCheckbox}</span>
         </label>
@@ -971,27 +1088,30 @@ export function LocationPermissionSection({
         <div
           className={`flex items-center gap-1.5 text-[11px] font-medium px-2.5 py-1.5 rounded-md ${
             locationPermissionGranted && hasCoords
-              ? 'bg-emerald-50 text-emerald-900'
-              : 'bg-slate-50 text-[#4A5951]'
+              ? 'bg-emerald-50 dark:bg-emerald-950/50 text-emerald-900 dark:text-emerald-200'
+              : 'bg-slate-50 dark:bg-[#101914] text-[#4A5951] dark:text-[#9BB0A3]'
           }`}
         >
           {locationPermissionGranted && hasCoords ? (
             <>
-              <ShieldCheck className="w-3.5 h-3.5 text-emerald-700 shrink-0" />
+              <ShieldCheck className="w-3.5 h-3.5 text-emerald-700 dark:text-emerald-400 shrink-0" />
               <span>{xt.gpsSharedAllowedNotice}</span>
             </>
           ) : (
             <>
-              <Lock className="w-3.5 h-3.5 text-[#4A5951] shrink-0" />
+              <Lock className="w-3.5 h-3.5 text-[#4A5951] dark:text-[#9BB0A3] shrink-0" />
               <span>{xt.gpsPrivateNotice}</span>
             </>
           )}
         </div>
 
         {gpsLocationMsg && (
-          <p className="text-[11px] font-medium text-emerald-800">{gpsLocationMsg}</p>
+          <p className="text-[11px] font-medium text-emerald-800 dark:text-emerald-300">
+            {gpsLocationMsg}
+          </p>
         )}
       </div>
     </div>
   );
 }
+

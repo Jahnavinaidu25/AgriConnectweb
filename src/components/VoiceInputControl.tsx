@@ -251,8 +251,8 @@ export function VoiceMicButton({
           compact ? 'px-2.5 py-1 text-[11px] min-h-[30px]' : 'px-3 py-1.5 text-xs min-h-[36px]'
         } ${
           listening
-            ? 'bg-red-50 border-red-400 text-red-800 animate-pulse'
-            : 'bg-emerald-50 border-emerald-700/30 text-emerald-900 hover:bg-emerald-100'
+            ? 'bg-red-50 dark:bg-red-950/50 border-red-400 dark:border-red-700 text-red-800 dark:text-red-200 animate-pulse'
+            : 'bg-emerald-50 dark:bg-emerald-950/50 border-emerald-700/30 dark:border-emerald-600/40 text-emerald-900 dark:text-emerald-200 hover:bg-emerald-100 dark:hover:bg-emerald-900/50'
         }`}
       >
         {listening ? (
@@ -262,20 +262,20 @@ export function VoiceMicButton({
           </>
         ) : (
           <>
-            <Mic className="w-3.5 h-3.5 text-emerald-700 shrink-0" />
+            <Mic className="w-3.5 h-3.5 text-emerald-700 dark:text-emerald-400 shrink-0" />
             <span>{xt.voiceSpeakBtn}</span>
           </>
         )}
       </button>
       {statusMsg && (
         <div className="flex flex-wrap items-center justify-end gap-2 text-right">
-          <span className="text-[11px] text-amber-800">{statusMsg}</span>
+          <span className="text-[11px] text-amber-800 dark:text-amber-300">{statusMsg}</span>
           {permissionBlocked && isEmbedded && typeof window !== 'undefined' && (
             <a
               href={window.location.href}
               target="_blank"
               rel="noopener noreferrer"
-              className="inline-flex items-center gap-1 text-[11px] font-bold text-emerald-800 underline hover:text-emerald-900 whitespace-nowrap"
+              className="inline-flex items-center gap-1 text-[11px] font-bold text-emerald-800 dark:text-emerald-300 underline hover:text-emerald-900 dark:hover:text-emerald-200 whitespace-nowrap"
             >
               <ExternalLink className="w-3 h-3 shrink-0" />
               <span>{xt.voiceOpenNewTab}</span>

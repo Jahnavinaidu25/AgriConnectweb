@@ -1,4 +1,5 @@
 @import "tailwindcss";
+@custom-variant dark (&:where(.dark, .dark *));
 
 @layer base {
   :root {
@@ -11,6 +12,23 @@
     font-family: var(--font-body);
     background-color: #F7F9F7;
     color: #111C16;
+    transition: background-color 180ms ease, color 180ms ease;
+  }
+
+  .dark body {
+    background-color: #0D1410;
+    color: #EDF5EF;
+  }
+
+  .dark select,
+  .dark input,
+  .dark textarea {
+    color-scheme: dark;
+  }
+
+  .dark option {
+    background-color: #16221B;
+    color: #EDF5EF;
   }
 
   h1, h2, h3, h4, .font-display {

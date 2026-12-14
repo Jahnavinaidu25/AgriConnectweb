@@ -1,4 +1,5 @@
 import { Component, type ErrorInfo, type ReactNode } from 'react';
+import { SiteBackground } from './SiteBackground';
 
 interface Props {
   children: ReactNode;
@@ -39,16 +40,17 @@ export class ErrorBoundary extends Component<Props, State> {
       }
 
       return (
-        <div className="min-h-screen bg-[#F7F9F7] flex items-center justify-center p-6">
-          <div className="max-w-lg w-full bg-white border border-slate-200 rounded-xl p-8">
-            <h2 className="text-xl font-semibold text-[#111C16] mb-2">
+        <div className="relative min-h-screen flex items-center justify-center p-6">
+          <SiteBackground />
+          <div className="relative z-10 max-w-lg w-full bg-white/95 dark:bg-[#131D17]/95 backdrop-blur-sm border border-slate-200 dark:border-[#26362C] rounded-xl p-8">
+            <h2 className="text-xl font-semibold text-[#111C16] dark:text-[#EDF5EF] mb-2">
               Unable to complete request
             </h2>
-            <p className="text-sm text-slate-600 mb-6 leading-relaxed">{displayMessage}</p>
+            <p className="text-sm text-slate-600 dark:text-[#9BB0A3] mb-6 leading-relaxed">{displayMessage}</p>
             <button
               type="button"
               onClick={() => window.location.reload()}
-              className="px-4 py-2 bg-emerald-700 text-white text-sm font-medium rounded-lg hover:bg-emerald-800 transition-colors"
+              className="px-4 py-2 bg-emerald-700 text-white text-sm font-medium rounded-lg hover:bg-emerald-800 transition-colors cursor-pointer"
             >
               Reload villageAgriConnect
             </button>

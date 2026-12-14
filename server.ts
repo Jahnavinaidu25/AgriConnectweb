@@ -114,10 +114,192 @@ const VALID_BOOKING_STATUSES = new Set<BookingStatus>([
   'cancelled',
 ]);
 
+interface ReverseGeocodeResult {
+  formattedAddress: string;
+  village: string;
+  taluk: string;
+  district: string;
+  state: string;
+  pincode: string;
+  landmark: string;
+  source: 'google' | 'osm';
+}
+
+function pickGoogleComponent(
+  components: Array<{ long_name?: string; short_name?: string; types?: string[] }>,
+  typesToMatch: string[],
+): string {
+  for (const targetType of typesToMatch) {
+    const match = components.find((c) => Array.isArray(c.types) && c.types.includes(targetType));
+    if (match?.long_name) return match.long_name.trim();
+  }
+  return '';
+}
+
+function cleanDistrictSuffix(raw: string): string {
+  return raw
+    .replace(/\s+(district|taluk|taluka|tehsil|subdivision)$/i, '')
+    .trim();
+}
+
+async function reverseGeocodeServerSide(lat: number, lng: number): Promise<ReverseGeocodeResult> {
+  const googleKey =
+    (process.env['GOOGLE_MAPS_API_KEY'] || process.env['VITE_GOOGLE_MAPS_API_KEY'] || '').trim();
+
+  if (googleKey) {
+    try {
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), 5000);
+      const url = `https://maps.googleapis.com/maps/api/geocode/json?latlng=${encodeURIComponent(
+        String(lat),
+      )},${encodeURIComponent(String(lng))}&language=en&key=${encodeURIComponent(googleKey)}`;
+      const res = await fetch(url, { signal: controller.signal });
+      clearTimeout(timer);
+
+      if (res.ok) {
+        const json = (await res.json()) as {
+          status?: string;
+          results?: Array<{
+            formatted_address?: string;
+            address_components?: Array<{ long_name?: string; short_name?: string; types?: string[] }>;
+          }>;
+        };
+
+        if (json.status === 'OK' && Array.isArray(json.results) && json.results.length > 0) {
+          const primary = json.results[0];
+          const comps = primary.address_components ?? [];
+          const village = pickGoogleComponent(comps, [
+            'sublocality_level_2',
+            'sublocality_level_1',
+            'sublocality',
+            'locality',
+            'administrative_area_level_4',
+          ]);
+          const taluk = cleanDistrictSuffix(
+            pickGoogleComponent(comps, ['administrative_area_level_3', 'locality']),
+          );
+          const district = cleanDistrictSuffix(
+            pickGoogleComponent(comps, ['administrative_area_level_2']),
+          );
+          const state = pickGoogleComponent(comps, ['administrative_area_level_1']);
+          const pincode = pickGoogleComponent(comps, ['postal_code']);
+          const landmark = pickGoogleComponent(comps, [
+            'premise',
+            'route',
+            'neighborhood',
+            'sublocality_level_3',
+            'point_of_interest',
+          ]);
+
+          return {
+            formattedAddress: String(primary.formatted_address || '').trim(),
+            village: village || taluk || district,
+            taluk,
+            district,
+            state,
+            pincode,
+            landmark,
+            source: 'google',
+          };
+        }
+      }
+    } catch {
+      // Fall through to Nominatim reverse geocoder
+    }
+  }
+
+  const osmController = new AbortController();
+  const osmTimer = setTimeout(() => osmController.abort(), 6500);
+  try {
+    const osmUrl = `https://nominatim.openstreetmap.org/reverse?format=jsonv2&lat=${encodeURIComponent(
+      String(lat),
+    )}&lon=${encodeURIComponent(String(lng))}&zoom=18&addressdetails=1&accept-language=en`;
+    const osmRes = await fetch(osmUrl, {
+      signal: osmController.signal,
+      headers: {
+        'User-Agent': 'villageAgriConnect/1.0 (https://villageagriconnect.app)',
+        Accept: 'application/json',
+      },
+    });
+    clearTimeout(osmTimer);
+    if (!osmRes.ok) {
+      throw new Error(`Reverse geocoding service unavailable (${osmRes.status})`);
+    }
+    const data = (await osmRes.json()) as {
+      display_name?: string;
+      address?: Record<string, string | undefined>;
+    };
+    const addr = data.address ?? {};
+    const village = (
+      addr.village ||
+      addr.hamlet ||
+      addr.town ||
+      addr.suburb ||
+      addr.city_district ||
+      addr.city ||
+      ''
+    ).trim();
+    const taluk = cleanDistrictSuffix(
+      (addr.county || addr.subdistrict || addr.municipality || addr.town || '').trim(),
+    );
+    const district = cleanDistrictSuffix(
+      (addr.state_district || addr.district || addr.county || addr.city || '').trim(),
+    );
+    const state = (addr.state || '').trim();
+    const pincode = (addr.postcode || '').replace(/\D/g, '').slice(0, 6);
+    const landmark = (
+      addr.road ||
+      addr.neighbourhood ||
+      addr.residential ||
+      addr.quarter ||
+      addr.amenity ||
+      ''
+    ).trim();
+
+    return {
+      formattedAddress: String(data.display_name || '').trim(),
+      village: village || taluk || district,
+      taluk: taluk === district ? '' : taluk,
+      district,
+      state,
+      pincode,
+      landmark,
+      source: 'osm',
+    };
+  } catch (err) {
+    clearTimeout(osmTimer);
+    throw err;
+  }
+}
+
 async function startServer(): Promise<void> {
   const app = express();
   app.set('trust proxy', 1);
   app.use(express.json({ limit: '5mb' }));
+
+  app.get('/api/geocode/reverse', async (req, res) => {
+    const lat = Number(req.query.lat);
+    const lng = Number(req.query.lng);
+    if (
+      !Number.isFinite(lat) ||
+      !Number.isFinite(lng) ||
+      lat < -90 ||
+      lat > 90 ||
+      lng < -180 ||
+      lng > 180
+    ) {
+      res.status(400).json({ error: 'Valid latitude and longitude coordinates are required.' });
+      return;
+    }
+
+    try {
+      const result = await reverseGeocodeServerSide(lat, lng);
+      res.json(result);
+    } catch (error) {
+      const msg = error instanceof Error ? error.message : 'Unable to resolve address from GPS coordinates.';
+      res.status(502).json({ error: msg });
+    }
+  });
 
   // Phone OTP / Demo Quick Login session token issuer (held in JS memory on client)
   app.post('/api/auth/phone-session', async (req, res) => {

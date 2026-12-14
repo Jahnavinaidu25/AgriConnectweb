@@ -32,7 +32,15 @@ import {
   Wrench,
   X,
 } from 'lucide-react';
-import { LOCATION_HUBS, LocationHub, PROVIDER_SERVICE_CATEGORIES, haversineKm } from '../data/catalog';
+import {
+  LOCATION_HUBS,
+  LocationHub,
+  PROVIDER_SERVICE_CATEGORIES,
+  haversineKm,
+  isKarnatakaDistrict,
+  normalizeKarnatakaDistrict,
+  normalizeStateName,
+} from '../data/catalog';
 import { EXTRA_TRANSLATIONS } from '../data/extraTranslations';
 import { LANGUAGE_LABELS, TRANSLATIONS, TranslationBundle } from '../data/i18n';
 import {
@@ -53,7 +61,7 @@ import {
   getBookingTypeForService,
   getFarmerNameForProfile,
 } from '../types/marketplace';
-import { detectDeviceLocation } from '../utils/geolocation';
+import { detectLiveFarmGps, reverseGeocodeCoords } from '../utils/geolocation';
 import { FindNearbyTractors } from './FindNearbyTractors';
 import {
   LocationPermissionSection,
@@ -67,7 +75,7 @@ import { VoiceMicButton } from './VoiceInputControl';
 import { WeatherWidget } from './WeatherWidget';
 
 function renderCategoryIcon(catId: string, selected: boolean) {
-  const cls = `w-4 h-4 shrink-0 ${selected ? 'text-white' : 'text-emerald-700'}`;
+  const cls = `w-4 h-4 shrink-0 ${selected ? 'text-white' : 'text-emerald-700 dark:text-emerald-400'}`;
   switch (catId) {
     case 'tractor':
       return <Tractor className={cls} />;
@@ -212,6 +220,10 @@ export function MarketplaceView({
   const [selectedBookingAddressId, setSelectedBookingAddressId] = useState<string>(
     activeAddress?.id ?? '',
   );
+  const [bookingState, setBookingState] = useState<string>('Karnataka');
+  const [bookingDistrict, setBookingDistrict] = useState<string>(
+    activeAddress?.district || profile?.farmerDistrict || profile?.district || selectedHub.district,
+  );
   const [serviceLocation, setServiceLocation] = useState(
     activeAddress
       ? formatSavedAddress(activeAddress)
@@ -223,6 +235,9 @@ export function MarketplaceView({
   const [farmerLng, setFarmerLng] = useState<number | undefined>(activeAddress?.lng);
   const [capturingGps, setCapturingGps] = useState(false);
   const [gpsLocationMsg, setGpsLocationMsg] = useState<string | null>(null);
+  const [gpsError, setGpsError] = useState<string | null>(null);
+  const [gpsConfirmed, setGpsConfirmed] = useState(false);
+  const [resolvingBookingAddress, setResolvingBookingAddress] = useState(false);
 
   const [selectedRateUnit, setSelectedRateUnit] = useState<PriceUnit>('hour');
   const [quantityText, setQuantityText] = useState('1');
@@ -250,9 +265,14 @@ export function MarketplaceView({
   useEffect(() => {
     if (!activeAddress || !activeService) return;
     setSelectedBookingAddressId(activeAddress.id);
+    const normDist = normalizeKarnatakaDistrict(activeAddress.district) || activeAddress.district;
+    setBookingState(isKarnatakaDistrict(normDist) ? 'Karnataka' : 'Other');
+    setBookingDistrict(normDist);
     setServiceLocation(formatSavedAddress(activeAddress));
     setFarmerLat(activeAddress.lat);
     setFarmerLng(activeAddress.lng);
+    setGpsConfirmed(true);
+    setGpsError(null);
   }, [activeAddress, activeService]);
 
   const getSimpleCardTitle = (svc: ServiceListing) => {
@@ -477,33 +497,49 @@ export function MarketplaceView({
     setBookingError(null);
     setBookingBanner(null);
     setGpsLocationMsg(null);
+    setGpsError(null);
+    setResolvingBookingAddress(false);
     setQuantityText('1');
     setPayNowTestMode(false);
     const chosenAddr = activeAddress ?? farmerAddresses[0] ?? null;
     setServiceFormState(createInitialServiceFormState(svc, Boolean(chosenAddr)));
     if (chosenAddr) {
+      const normDist = normalizeKarnatakaDistrict(chosenAddr.district) || chosenAddr.district;
       setSelectedBookingAddressId(chosenAddr.id);
+      setBookingState(isKarnatakaDistrict(normDist) ? 'Karnataka' : 'Other');
+      setBookingDistrict(normDist);
       setServiceLocation(formatSavedAddress(chosenAddr));
       setFarmerLat(chosenAddr.lat);
       setFarmerLng(chosenAddr.lng);
+      setGpsConfirmed(true);
     } else {
+      const rawDist = profile?.farmerDistrict || profile?.district || selectedHub.district;
+      const normDist = normalizeKarnatakaDistrict(rawDist) || rawDist;
       setSelectedBookingAddressId('');
+      setBookingState(isKarnatakaDistrict(normDist) || !rawDist ? 'Karnataka' : 'Other');
+      setBookingDistrict(normDist || selectedHub.district);
       setServiceLocation(
         privateInfo?.address ||
           (profile
-            ? `${profile.farmerLocation || profile.location}, ${profile.farmerDistrict || profile.district}`
+            ? `${profile.farmerLocation || profile.location}, ${normDist}`
             : selectedHub.name),
       );
       setFarmerLat(undefined);
       setFarmerLng(undefined);
+      setGpsConfirmed(false);
     }
   };
 
   const handleSelectBookingAddressCard = (addr: SavedAddress) => {
+    const normDist = normalizeKarnatakaDistrict(addr.district) || addr.district;
     setSelectedBookingAddressId(addr.id);
+    setBookingState(isKarnatakaDistrict(normDist) ? 'Karnataka' : 'Other');
+    setBookingDistrict(normDist);
     setServiceLocation(formatSavedAddress(addr));
     setFarmerLat(addr.lat);
     setFarmerLng(addr.lng);
+    setGpsConfirmed(true);
+    setGpsError(null);
     setServiceFormState((prev) => (prev ? { ...prev, locationPermissionGranted: true } : prev));
     setGpsLocationMsg(null);
     void onSelectAddress(addr).catch((err) => {
@@ -511,34 +547,89 @@ export function MarketplaceView({
     });
   };
 
+  const applyReverseGeocodedBookingLocation = async (lat: number, lng: number) => {
+    setResolvingBookingAddress(true);
+    try {
+      const geo = await reverseGeocodeCoords(lat, lng);
+
+      if (!geo) {
+        setGpsError((prev) => prev || xt.reverseGeocodeError);
+        return;
+      }
+
+      const mappedState = geo.state ? normalizeStateName(geo.state) : '';
+      const mappedDistrict = geo.district ? normalizeKarnatakaDistrict(geo.district) : '';
+      if (mappedState) {
+        setBookingState(mappedState);
+      } else if (mappedDistrict && isKarnatakaDistrict(mappedDistrict)) {
+        setBookingState('Karnataka');
+      }
+      if (mappedDistrict) {
+        setBookingDistrict(mappedDistrict);
+      }
+
+      const parts = [geo.village, geo.taluk, mappedDistrict || geo.district, geo.pincode].filter(Boolean);
+      const nextSummary = parts.length > 0 ? parts.join(', ') : geo.formattedAddress;
+      if (nextSummary) {
+        setServiceLocation(nextSummary.slice(0, 200));
+      }
+    } catch {
+      setGpsError((prev) => prev || xt.reverseGeocodeError);
+    } finally {
+      setResolvingBookingAddress(false);
+    }
+  };
+
   const handleCaptureBookingGps = async () => {
     setCapturingGps(true);
-    setGpsLocationMsg(xt.gpsDetecting);
-    const result = await detectDeviceLocation({
-      lat: effectiveCenter.lat,
-      lng: effectiveCenter.lng,
-    });
+    setGpsError(null);
+    setGpsLocationMsg(xt.gpsDetectingAddress);
+    const result = await detectLiveFarmGps();
     setCapturingGps(false);
-    if (result.coords) {
-      setFarmerLat(result.coords.lat);
-      setFarmerLng(result.coords.lng);
-      setServiceFormState((prev) =>
-        prev ? { ...prev, locationPermissionGranted: result.source === 'gps' || prev.locationPermissionGranted } : prev,
-      );
-      if (result.source === 'gps') {
-        setGpsLocationMsg(
-          `${xt.fieldCoordsSaved}: ${result.coords.lat.toFixed(5)}, ${result.coords.lng.toFixed(5)}`,
-        );
-      } else if (result.source === 'network') {
-        setGpsLocationMsg(
-          `${xt.gpsApproximateMsg}${result.cityHint ? ` (${result.cityHint})` : ''}: ${result.coords.lat.toFixed(4)}, ${result.coords.lng.toFixed(4)}`,
-        );
-      } else {
-        setGpsLocationMsg(xt.gpsHubFallbackMsg);
-      }
-    } else {
-      setGpsLocationMsg(xt.gpsDeniedHint);
+    if (!result.coords) {
+      setGpsLocationMsg(null);
+      const errMap: Record<string, string> = {
+        denied: xt.gpsErrorDenied,
+        timeout: xt.gpsErrorTimeout,
+        insecure_context: xt.gpsErrorInsecure,
+        unsupported: xt.gpsErrorUnsupported,
+        unavailable: xt.gpsErrorUnavailable,
+      };
+      setGpsError(errMap[result.errorReason || 'unavailable'] || xt.gpsErrorUnavailable);
+      return;
     }
+
+    setFarmerLat(result.coords.lat);
+    setFarmerLng(result.coords.lng);
+    setGpsConfirmed(false);
+    setServiceFormState((prev) =>
+      prev ? { ...prev, locationPermissionGranted: true } : prev,
+    );
+    setGpsLocationMsg(
+      `${xt.fieldCoordsSaved}: ${result.coords.lat.toFixed(5)}, ${result.coords.lng.toFixed(5)}`,
+    );
+    await applyReverseGeocodedBookingLocation(result.coords.lat, result.coords.lng);
+  };
+
+  const handleBookingMapCoordsChange = (coords: { lat: number; lng: number }) => {
+    setFarmerLat(coords.lat);
+    setFarmerLng(coords.lng);
+    setGpsConfirmed(false);
+    setGpsError(null);
+    setGpsLocationMsg(`${xt.fieldCoordsSaved}: ${coords.lat.toFixed(5)}, ${coords.lng.toFixed(5)}`);
+    void applyReverseGeocodedBookingLocation(coords.lat, coords.lng);
+  };
+
+  const handleConfirmBookingMapLocation = () => {
+    if (typeof farmerLat !== 'number' || typeof farmerLng !== 'number') return;
+    setGpsConfirmed(true);
+    setGpsError(null);
+    setServiceFormState((prev) =>
+      prev ? { ...prev, locationPermissionGranted: true } : prev,
+    );
+    setGpsLocationMsg(
+      `${xt.locationConfirmedBadge}: ${farmerLat.toFixed(5)}, ${farmerLng.toFixed(5)}`,
+    );
   };
 
   const isSignedIn = Boolean(user || profile);
@@ -578,6 +669,12 @@ export function MarketplaceView({
       typeof farmerLat === 'number' &&
       typeof farmerLng === 'number';
 
+    const distClean = bookingDistrict.trim();
+    const finalLocation =
+      distClean && !serviceLocation.toLowerCase().includes(distClean.toLowerCase())
+        ? `${serviceLocation.trim()}, ${distClean}`.slice(0, 200)
+        : serviceLocation.trim().slice(0, 200);
+
     setBookingSubmitting(true);
     setBookingError(null);
     try {
@@ -585,7 +682,7 @@ export function MarketplaceView({
         service: activeService,
         scheduledDate,
         scheduledTime: formattedTime,
-        serviceLocation: serviceLocation.trim(),
+        serviceLocation: finalLocation,
         farmerLat: permissionGranted ? farmerLat : undefined,
         farmerLng: permissionGranted ? farmerLng : undefined,
         locationPermissionGranted: permissionGranted,
@@ -650,37 +747,37 @@ export function MarketplaceView({
 
   return (
     <div className="max-w-[1280px] mx-auto px-4 sm:px-6 py-8 space-y-8">
-      {/* Workspace Toolbar: Namaste + Farmer Name + Zepto-style Farm Address Picker + Language + Updates */}
-      <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4 pb-6 border-b border-[#E2E8E4]">
+      {/* Workspace Toolbar: Namaste + Farmer Name + Farm Address Picker + Language + Updates */}
+      <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4 pb-6 border-b border-[#E2E8E4] dark:border-[#26362C]">
         <div>
-          <p className="text-xs font-medium text-[#4A5951]">
+          <p className="text-xs font-medium text-[#4A5951] dark:text-[#9BB0A3]">
             {profile
               ? `${t.marketplace.welcomeBack}, ${getFarmerNameForProfile(profile)}`
               : t.marketplace.marketplaceSubtitle}
             <span aria-hidden="true" className="mx-2">·</span>
             <span>{effectiveCenter.district}</span>
           </p>
-          <h1 className="text-2xl sm:text-3xl font-bold text-[#111C16] tracking-tight mt-1 text-balance">
+          <h1 className="text-2xl sm:text-3xl font-bold text-[#111C16] dark:text-[#EDF5EF] tracking-tight mt-1 text-balance">
             {t.marketplace.heroHeadline}
           </h1>
         </div>
 
         <div className="flex flex-wrap items-center gap-3 shrink-0">
-          {/* Zepto-style clickable Farm Land Address Bar */}
+          {/* Clickable Farm Land Address Bar */}
           <button
             type="button"
             onClick={() => onOpenAddressBook('list')}
-            className="flex items-center gap-2.5 bg-white border border-emerald-700/30 rounded-lg px-3.5 py-2 text-left min-h-[44px] max-w-[300px] hover:bg-emerald-50/40 transition-colors cursor-pointer"
+            className="flex items-center gap-2.5 bg-white dark:bg-[#131D17] border border-emerald-700/30 dark:border-emerald-500/40 rounded-lg px-3.5 py-2 text-left min-h-[44px] max-w-[300px] hover:bg-emerald-50/40 dark:hover:bg-[#1E2E24] transition-colors cursor-pointer"
           >
-            <MapPin className="w-4 h-4 text-emerald-700 shrink-0" />
+            <MapPin className="w-4 h-4 text-emerald-700 dark:text-emerald-400 shrink-0" />
             <div className="min-w-0 flex-1">
-              <div className="text-[11px] font-bold text-emerald-800 flex items-center gap-1">
+              <div className="text-[11px] font-bold text-emerald-800 dark:text-emerald-300 flex items-center gap-1">
                 <span className="truncate">
                   {activeAddress ? activeAddress.label : xt.activeAddressLabel}
                 </span>
                 <ChevronDown className="w-3 h-3 shrink-0" />
               </div>
-              <div className="text-xs font-medium text-[#111C16] truncate">
+              <div className="text-xs font-medium text-[#111C16] dark:text-[#EDF5EF] truncate">
                 {activeAddress
                   ? formatShortAddress(activeAddress)
                   : `${selectedHub.name} (${selectedHub.district})`}
@@ -688,13 +785,13 @@ export function MarketplaceView({
             </div>
           </button>
 
-          <label className="flex items-center gap-2 bg-white border border-[#E2E8E4] rounded-lg px-3 py-2.5 text-sm min-h-[44px]">
-            <Globe className="w-4 h-4 text-emerald-700 shrink-0" />
+          <label className="flex items-center gap-2 bg-white dark:bg-[#131D17] border border-[#E2E8E4] dark:border-[#26362C] rounded-lg px-3 py-2.5 text-sm min-h-[44px]">
+            <Globe className="w-4 h-4 text-emerald-700 dark:text-emerald-400 shrink-0" />
             <select
               aria-label="Select dashboard language"
               value={language}
               onChange={(e) => onChangeLanguage(e.target.value as PreferredLanguage)}
-              className="bg-transparent text-[#111C16] font-medium focus:outline-none cursor-pointer"
+              className="bg-transparent text-[#111C16] dark:text-[#EDF5EF] font-medium focus:outline-none cursor-pointer"
             >
               {(Object.keys(LANGUAGE_LABELS) as PreferredLanguage[]).map((langKey) => (
                 <option key={langKey} value={langKey}>
@@ -708,12 +805,12 @@ export function MarketplaceView({
             <button
               type="button"
               onClick={onOpenNotifications}
-              className="flex items-center gap-2 px-3.5 py-2.5 min-h-[44px] bg-white border border-[#E2E8E4] rounded-lg text-sm font-medium text-[#111C16] hover:bg-slate-50 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+              className="flex items-center gap-2 px-3.5 py-2.5 min-h-[44px] bg-white dark:bg-[#131D17] border border-[#E2E8E4] dark:border-[#26362C] rounded-lg text-sm font-medium text-[#111C16] dark:text-[#EDF5EF] hover:bg-slate-50 dark:hover:bg-[#1E2E24] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
             >
-              <Bell className="w-4 h-4 text-emerald-700" />
+              <Bell className="w-4 h-4 text-emerald-700 dark:text-emerald-400" />
               <span>{t.marketplace.updates}</span>
               {unreadCount > 0 && (
-                <span className="font-mono-num text-xs font-semibold text-emerald-800">
+                <span className="font-mono-num text-xs font-semibold text-emerald-800 dark:text-emerald-300">
                   ({unreadCount})
                 </span>
               )}
@@ -724,30 +821,30 @@ export function MarketplaceView({
 
       {/* Hero Split Banner */}
       <section className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-stretch">
-        <div className="lg:col-span-7 bg-white border border-[#E2E8E4] rounded-xl p-6 sm:p-8 flex flex-col justify-between">
+        <div className="lg:col-span-7 bg-white/92 dark:bg-[#131D17]/95 backdrop-blur-[2px] border border-[#E2E8E4] dark:border-[#26362C] rounded-xl p-6 sm:p-8 flex flex-col justify-between transition-colors">
           <div>
-            <p className="text-xs font-semibold text-emerald-800 tracking-wide mb-2">
+            <p className="text-xs font-semibold text-emerald-800 dark:text-emerald-400 tracking-wide mb-2">
               {t.marketplace.heroKicker}
             </p>
-            <h2 className="text-2xl sm:text-3xl font-bold text-[#111C16] leading-tight text-balance max-w-xl">
+            <h2 className="text-2xl sm:text-3xl font-bold text-[#111C16] dark:text-[#EDF5EF] leading-tight text-balance max-w-xl">
               {t.marketplace.heroBadge}
             </h2>
-            <p className="text-sm sm:text-base text-[#4A5951] mt-3 max-w-xl leading-relaxed">
+            <p className="text-sm sm:text-base text-[#4A5951] dark:text-[#9BB0A3] mt-3 max-w-xl leading-relaxed">
               {t.marketplace.heroBody}
             </p>
           </div>
 
-          <div className="mt-6 pt-6 border-t border-[#E2E8E4]">
+          <div className="mt-6 pt-6 border-t border-[#E2E8E4] dark:border-[#26362C]">
             <form onSubmit={handleSearchSubmit} className="flex flex-col sm:flex-row sm:items-center gap-2">
               <div className="relative flex-1">
-                <Search className="w-4 h-4 text-[#4A5951] absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                <Search className="w-4 h-4 text-[#4A5951] dark:text-[#9BB0A3] absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
                 <input
                   type="text"
                   value={searchQuery}
                   onChange={(e) => handleSearchTextChange(e.target.value)}
                   placeholder={t.marketplace.searchPlaceholder}
                   aria-label={t.marketplace.searchPlaceholder}
-                  className={`w-full pl-10 py-3 min-h-[46px] bg-[#F7F9F7] border border-[#E2E8E4] rounded-lg text-sm text-[#111C16] placeholder:text-[#4A5951]/70 focus:outline-none focus:ring-2 focus:ring-emerald-700 ${
+                  className={`w-full pl-10 py-3 min-h-[46px] bg-[#F7F9F7] dark:bg-[#101914] border border-[#E2E8E4] dark:border-[#26362C] rounded-lg text-sm text-[#111C16] dark:text-[#EDF5EF] placeholder:text-[#4A5951]/70 dark:placeholder:text-[#9BB0A3]/70 focus:outline-none focus:ring-2 focus:ring-emerald-700 ${
                     searchQuery ? 'pr-10' : 'pr-4'
                   }`}
                 />
@@ -756,7 +853,7 @@ export function MarketplaceView({
                     type="button"
                     onClick={() => handleSearchTextChange('')}
                     aria-label="Clear search"
-                    className="absolute right-2.5 top-1/2 -translate-y-1/2 p-1 rounded-md text-[#4A5951] hover:text-[#111C16] hover:bg-slate-200/70 cursor-pointer"
+                    className="absolute right-2.5 top-1/2 -translate-y-1/2 p-1 rounded-md text-[#4A5951] dark:text-[#9BB0A3] hover:text-[#111C16] dark:hover:text-[#EDF5EF] hover:bg-slate-200/70 dark:hover:bg-[#1E2E24] cursor-pointer"
                   >
                     <X className="w-4 h-4" />
                   </button>
@@ -782,11 +879,11 @@ export function MarketplaceView({
             {searchTokens.length > 0 && (
               <div
                 aria-live="polite"
-                className="mt-3 bg-[#F7F9F7] border border-[#E2E8E4] rounded-xl p-3 space-y-2"
+                className="mt-3 bg-[#F7F9F7] dark:bg-[#101914] border border-[#E2E8E4] dark:border-[#26362C] rounded-xl p-3 space-y-2"
               >
                 <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
-                  <span className="font-semibold text-[#111C16]">
-                    <span className="font-mono-num text-emerald-800">{filteredServices.length}</span>{' '}
+                  <span className="font-semibold text-[#111C16] dark:text-[#EDF5EF]">
+                    <span className="font-mono-num text-emerald-800 dark:text-emerald-300">{filteredServices.length}</span>{' '}
                     {t.marketplace.listingsShown}
                   </span>
                   <div className="flex items-center gap-2">
@@ -794,7 +891,7 @@ export function MarketplaceView({
                       <button
                         type="button"
                         onClick={scrollToSearchResults}
-                        className="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-semibold text-emerald-800 bg-white border border-emerald-700/30 rounded-md hover:bg-emerald-50 cursor-pointer"
+                        className="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-semibold text-emerald-800 dark:text-emerald-300 bg-white dark:bg-[#131D17] border border-emerald-700/30 dark:border-emerald-500/40 rounded-md hover:bg-emerald-50 dark:hover:bg-[#1E2E24] cursor-pointer"
                       >
                         <span>{t.marketplace.listingsShown}</span>
                         <ChevronDown className="w-3.5 h-3.5" />
@@ -803,7 +900,7 @@ export function MarketplaceView({
                     <button
                       type="button"
                       onClick={() => handleSearchTextChange('')}
-                      className="px-2 py-1 text-xs font-medium text-[#4A5951] hover:text-[#111C16] cursor-pointer"
+                      className="px-2 py-1 text-xs font-medium text-[#4A5951] dark:text-[#9BB0A3] hover:text-[#111C16] dark:hover:text-[#EDF5EF] cursor-pointer"
                     >
                       {t.bookingsView.cancelLabel}
                     </button>
@@ -811,7 +908,7 @@ export function MarketplaceView({
                 </div>
 
                 {filteredServices.length === 0 ? (
-                  <div className="py-2 flex flex-wrap items-center justify-between gap-2 text-xs text-[#4A5951]">
+                  <div className="py-2 flex flex-wrap items-center justify-between gap-2 text-xs text-[#4A5951] dark:text-[#9BB0A3]">
                     <span>{t.marketplace.noMatches}</span>
                     <button
                       type="button"
@@ -827,27 +924,27 @@ export function MarketplaceView({
                     </button>
                   </div>
                 ) : (
-                  <div className="divide-y divide-[#E2E8E4] bg-white border border-[#E2E8E4] rounded-lg overflow-hidden">
+                  <div className="divide-y divide-[#E2E8E4] dark:divide-[#26362C] bg-white dark:bg-[#131D17] border border-[#E2E8E4] dark:border-[#26362C] rounded-lg overflow-hidden">
                     {filteredServices.slice(0, 5).map((svc) => (
                       <button
                         key={svc.id}
                         type="button"
                         onClick={() => openServiceDetail(svc)}
-                        className="w-full px-3 py-2.5 flex items-center justify-between gap-3 text-left hover:bg-emerald-50/50 transition-colors cursor-pointer"
+                        className="w-full px-3 py-2.5 flex items-center justify-between gap-3 text-left hover:bg-emerald-50/50 dark:hover:bg-[#1E2E24] transition-colors cursor-pointer"
                       >
                         <div className="min-w-0">
-                          <div className="text-sm font-semibold text-[#111C16] truncate">
+                          <div className="text-sm font-semibold text-[#111C16] dark:text-[#EDF5EF] truncate">
                             {getSimpleCardTitle(svc)}
                           </div>
-                          <div className="text-xs text-[#4A5951] truncate">
+                          <div className="text-xs text-[#4A5951] dark:text-[#9BB0A3] truncate">
                             {t.categories[svc.categoryId] ?? svc.categoryName} · {svc.location}, {svc.district}
                           </div>
                         </div>
                         <div className="text-right shrink-0">
-                          <div className="text-xs font-mono-num font-bold text-emerald-800">
+                          <div className="text-xs font-mono-num font-bold text-emerald-800 dark:text-emerald-300">
                             ₹{svc.price.toLocaleString('en-IN')} / {getUnitLabel(svc.priceUnit)}
                           </div>
-                          <div className="text-[11px] font-semibold text-emerald-700">
+                          <div className="text-[11px] font-semibold text-emerald-700 dark:text-emerald-400">
                             {t.marketplace.bookNow}
                           </div>
                         </div>
@@ -860,26 +957,26 @@ export function MarketplaceView({
 
             <div className="grid grid-cols-3 gap-4 mt-5 text-sm">
               <div>
-                <div className="font-mono-num text-lg font-bold text-[#111C16]">
+                <div className="font-mono-num text-lg font-bold text-[#111C16] dark:text-[#EDF5EF]">
                   {categories.length}
                 </div>
-                <div className="text-xs text-[#4A5951]">{t.marketplace.statCategories}</div>
+                <div className="text-xs text-[#4A5951] dark:text-[#9BB0A3]">{t.marketplace.statCategories}</div>
               </div>
               <div>
-                <div className="font-mono-num text-lg font-bold text-[#111C16]">12 hr</div>
-                <div className="text-xs text-[#4A5951]">{t.marketplace.statResponse}</div>
+                <div className="font-mono-num text-lg font-bold text-[#111C16] dark:text-[#EDF5EF]">12 hr</div>
+                <div className="text-xs text-[#4A5951] dark:text-[#9BB0A3]">{t.marketplace.statResponse}</div>
               </div>
               <div>
-                <div className="font-mono-num text-lg font-bold text-[#111C16]">
+                <div className="font-mono-num text-lg font-bold text-[#111C16] dark:text-[#EDF5EF]">
                   {visibleServices.length}
                 </div>
-                <div className="text-xs text-[#4A5951]">{t.marketplace.listingsShown}</div>
+                <div className="text-xs text-[#4A5951] dark:text-[#9BB0A3]">{t.marketplace.listingsShown}</div>
               </div>
             </div>
           </div>
         </div>
 
-        <div className="lg:col-span-5 rounded-xl overflow-hidden border border-[#E2E8E4] min-h-[260px] bg-slate-100 relative">
+        <div className="lg:col-span-5 rounded-xl overflow-hidden border border-[#E2E8E4] dark:border-[#26362C] min-h-[260px] bg-slate-100 dark:bg-[#131D17] relative">
           <img
             src="/src/assets/images/hero_agriconnect_tractor_1797010358042.jpg"
             alt="Modern agricultural tractor preparing farmland at dawn"
@@ -894,28 +991,6 @@ export function MarketplaceView({
           </div>
         </div>
       </section>
-
-      {/* Admin Starter Catalog Banner if DB has no seeded listings */}
-      {usingFallbackCatalog && isAdmin && (
-        <div className="bg-white border border-emerald-700/30 rounded-xl p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-          <div>
-            <p className="text-sm font-semibold text-[#111C16]">
-              Publish the starter marketplace catalog to Firestore
-            </p>
-            <p className="text-xs text-[#4A5951] mt-1">
-              Populate all 14 agricultural categories and regional tractor/service listings so farmers can book immediately.
-            </p>
-          </div>
-          <button
-            type="button"
-            disabled={seeding}
-            onClick={handleAdminSeed}
-            className="px-4 py-2 bg-emerald-700 text-white text-sm font-medium rounded-lg hover:bg-emerald-800 disabled:opacity-50 whitespace-nowrap shrink-0 cursor-pointer"
-          >
-            {seeding ? 'Publishing Catalog...' : 'Publish Starter Catalog'}
-          </button>
-        </div>
-      )}
 
       {/* Real-time Weather Widget */}
       <WeatherWidget hub={effectiveCenter} t={t} />
@@ -936,20 +1011,20 @@ export function MarketplaceView({
       />
 
       {/* Simple 3-Step Farmer Guide */}
-      <section aria-label={xt.easyStepsTitle} className="bg-white border border-[#E2E8E4] rounded-xl p-5">
-        <h2 className="text-sm font-bold text-[#111C16] mb-3">{xt.easyStepsTitle}</h2>
+      <section aria-label={xt.easyStepsTitle} className="bg-white dark:bg-[#131D17] border border-[#E2E8E4] dark:border-[#26362C] rounded-xl p-5">
+        <h2 className="text-sm font-bold text-[#111C16] dark:text-[#EDF5EF] mb-3">{xt.easyStepsTitle}</h2>
         <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
-          <div className="bg-[#F7F9F7] border border-[#E2E8E4] rounded-lg p-3.5">
-            <div className="text-xs font-bold text-emerald-800">{xt.easyStep1Title}</div>
-            <p className="text-xs text-[#4A5951] mt-1">{xt.easyStep1Desc}</p>
+          <div className="bg-[#F7F9F7] dark:bg-[#101914] border border-[#E2E8E4] dark:border-[#26362C] rounded-lg p-3.5">
+            <div className="text-xs font-bold text-emerald-800 dark:text-emerald-300">{xt.easyStep1Title}</div>
+            <p className="text-xs text-[#4A5951] dark:text-[#9BB0A3] mt-1">{xt.easyStep1Desc}</p>
           </div>
-          <div className="bg-[#F7F9F7] border border-[#E2E8E4] rounded-lg p-3.5">
-            <div className="text-xs font-bold text-emerald-800">{xt.easyStep2Title}</div>
-            <p className="text-xs text-[#4A5951] mt-1">{xt.easyStep2Desc}</p>
+          <div className="bg-[#F7F9F7] dark:bg-[#101914] border border-[#E2E8E4] dark:border-[#26362C] rounded-lg p-3.5">
+            <div className="text-xs font-bold text-emerald-800 dark:text-emerald-300">{xt.easyStep2Title}</div>
+            <p className="text-xs text-[#4A5951] dark:text-[#9BB0A3] mt-1">{xt.easyStep2Desc}</p>
           </div>
-          <div className="bg-[#F7F9F7] border border-[#E2E8E4] rounded-lg p-3.5">
-            <div className="text-xs font-bold text-emerald-800">{xt.easyStep3Title}</div>
-            <p className="text-xs text-[#4A5951] mt-1">{xt.easyStep3Desc}</p>
+          <div className="bg-[#F7F9F7] dark:bg-[#101914] border border-[#E2E8E4] dark:border-[#26362C] rounded-lg p-3.5">
+            <div className="text-xs font-bold text-emerald-800 dark:text-emerald-300">{xt.easyStep3Title}</div>
+            <p className="text-xs text-[#4A5951] dark:text-[#9BB0A3] mt-1">{xt.easyStep3Desc}</p>
           </div>
         </div>
       </section>
@@ -962,19 +1037,19 @@ export function MarketplaceView({
         className="space-y-4 scroll-mt-20"
       >
         <div className="flex flex-wrap items-center justify-between gap-2">
-          <h2 className="text-lg font-semibold text-[#111C16]">{t.marketplace.browseByCategory}</h2>
+          <h2 className="text-lg font-semibold text-[#111C16] dark:text-[#EDF5EF]">{t.marketplace.browseByCategory}</h2>
           <div className="flex items-center gap-2">
             {searchTokens.length > 0 && (
               <button
                 type="button"
                 onClick={() => handleSearchTextChange('')}
-                className="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-medium bg-emerald-50 border border-emerald-700/30 text-emerald-900 rounded-md hover:bg-emerald-100 cursor-pointer"
+                className="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-medium bg-emerald-50 dark:bg-emerald-950/60 border border-emerald-700/30 dark:border-emerald-500/40 text-emerald-900 dark:text-emerald-200 rounded-md hover:bg-emerald-100 dark:hover:bg-emerald-900/50 cursor-pointer"
               >
                 <span>“{searchQuery.trim()}”</span>
                 <X className="w-3 h-3" />
               </button>
             )}
-            <span className="text-xs text-[#4A5951] tabular-nums">
+            <span className="text-xs text-[#4A5951] dark:text-[#9BB0A3] tabular-nums">
               {filteredServices.length} {t.marketplace.listingsShown}
             </span>
           </div>
@@ -987,7 +1062,7 @@ export function MarketplaceView({
             className={`inline-flex items-center gap-2 px-4 py-2.5 min-h-[46px] text-sm font-semibold rounded-lg border transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
               selectedCategoryId === 'all'
                 ? 'bg-emerald-700 text-white border-emerald-700'
-                : 'bg-white text-[#111C16] border-[#E2E8E4] hover:border-emerald-700/40'
+                : 'bg-white dark:bg-[#131D17] text-[#111C16] dark:text-[#EDF5EF] border-[#E2E8E4] dark:border-[#26362C] hover:border-emerald-700/40 dark:hover:border-emerald-500/50'
             }`}
           >
             {renderCategoryIcon('all', selectedCategoryId === 'all')}
@@ -1003,7 +1078,7 @@ export function MarketplaceView({
                 className={`inline-flex items-center gap-2 px-4 py-2.5 min-h-[46px] text-sm font-semibold rounded-lg border transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
                   active
                     ? 'bg-emerald-700 text-white border-emerald-700'
-                    : 'bg-white text-[#111C16] border-[#E2E8E4] hover:border-emerald-700/40'
+                    : 'bg-white dark:bg-[#131D17] text-[#111C16] dark:text-[#EDF5EF] border-[#E2E8E4] dark:border-[#26362C] hover:border-emerald-700/40 dark:hover:border-emerald-500/50'
                 }`}
               >
                 {renderCategoryIcon(cat.id, active)}
@@ -1015,9 +1090,9 @@ export function MarketplaceView({
       </section>
 
       {/* Filter, Sort & Price Comparison Bar (No List/Map toggle) */}
-      <div className="bg-white border border-[#E2E8E4] rounded-xl p-4 flex flex-wrap items-center justify-between gap-4">
+      <div className="bg-white dark:bg-[#131D17] border border-[#E2E8E4] dark:border-[#26362C] rounded-xl p-4 flex flex-wrap items-center justify-between gap-4">
         <div className="flex flex-wrap items-center gap-3">
-          <div className="flex items-center gap-1.5 text-xs font-medium text-[#4A5951]">
+          <div className="flex items-center gap-1.5 text-xs font-medium text-[#4A5951] dark:text-[#9BB0A3]">
             <SlidersHorizontal className="w-3.5 h-3.5" />
             <span>{t.marketplace.filters}</span>
           </div>
@@ -1026,7 +1101,7 @@ export function MarketplaceView({
             aria-label="Filter by district"
             value={districtFilter}
             onChange={(e) => setDistrictFilter(e.target.value)}
-            className="px-3 py-2 bg-[#F7F9F7] border border-[#E2E8E4] rounded-lg text-xs font-medium text-[#111C16]"
+            className="px-3 py-2 bg-[#F7F9F7] dark:bg-[#101914] border border-[#E2E8E4] dark:border-[#26362C] rounded-lg text-xs font-medium text-[#111C16] dark:text-[#EDF5EF]"
           >
             <option value="all">{t.marketplace.allDistricts}</option>
             {LOCATION_HUBS.map((h) => (
@@ -1040,7 +1115,7 @@ export function MarketplaceView({
             aria-label="Sort services"
             value={sortBy}
             onChange={(e) => setSortBy(e.target.value as typeof sortBy)}
-            className="px-3 py-2 bg-[#F7F9F7] border border-[#E2E8E4] rounded-lg text-xs font-medium text-[#111C16]"
+            className="px-3 py-2 bg-[#F7F9F7] dark:bg-[#101914] border border-[#E2E8E4] dark:border-[#26362C] rounded-lg text-xs font-medium text-[#111C16] dark:text-[#EDF5EF]"
           >
             <option value="distance">{xt.nearestToFarmLabel}</option>
             <option value="price_asc">{t.marketplace.priceLowHigh}</option>
@@ -1048,12 +1123,12 @@ export function MarketplaceView({
             <option value="rating">{t.marketplace.highestRated}</option>
           </select>
 
-          <label className="flex items-center gap-2 text-xs font-medium text-[#111C16] cursor-pointer px-2">
+          <label className="flex items-center gap-2 text-xs font-medium text-[#111C16] dark:text-[#EDF5EF] cursor-pointer px-2">
             <input
               type="checkbox"
               checked={availableOnly}
               onChange={(e) => setAvailableOnly(e.target.checked)}
-              className="rounded border-slate-300 text-emerald-700 focus:ring-emerald-700"
+              className="rounded border-slate-300 dark:border-[#26362C] text-emerald-700 focus:ring-emerald-700"
             />
             <span>{t.marketplace.availableToday}</span>
           </label>
@@ -1064,7 +1139,7 @@ export function MarketplaceView({
             <button
               type="button"
               onClick={() => setShowCompareModal(true)}
-              className="flex items-center gap-2 px-3.5 py-2 bg-emerald-50 border border-emerald-700/30 text-emerald-900 rounded-lg text-xs font-semibold hover:bg-emerald-100 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+              className="flex items-center gap-2 px-3.5 py-2 bg-emerald-50 dark:bg-emerald-950/60 border border-emerald-700/30 dark:border-emerald-500/40 text-emerald-900 dark:text-emerald-200 rounded-lg text-xs font-semibold hover:bg-emerald-100 dark:hover:bg-emerald-900/50 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
             >
               <Columns3 className="w-3.5 h-3.5" />
               <span className="tabular-nums">
@@ -1077,21 +1152,32 @@ export function MarketplaceView({
 
       {/* Live Service Cards Grid */}
       {filteredServices.length === 0 ? (
-        <div className="bg-white border border-[#E2E8E4] rounded-xl p-12 text-center">
-          <p className="text-base font-semibold text-[#111C16]">{t.marketplace.noMatches}</p>
-          <p className="text-sm text-[#4A5951] mt-1">{t.marketplace.noMatchesHint}</p>
-          <button
-            type="button"
-            onClick={() => {
-              setSelectedCategoryId('all');
-              setDistrictFilter('all');
-              setSearchQuery('');
-              setAvailableOnly(false);
-            }}
-            className="mt-4 px-5 py-2.5 text-sm font-medium bg-emerald-700 text-white rounded-lg hover:bg-emerald-800 cursor-pointer"
-          >
-            {t.marketplace.resetFilters}
-          </button>
+        <div className="bg-white/92 dark:bg-[#131D17]/95 backdrop-blur-[2px] border border-[#E2E8E4] dark:border-[#26362C] rounded-xl p-12 text-center">
+          {visibleServices.length === 0 ? (
+            <>
+              <p className="text-base font-semibold text-[#111C16] dark:text-[#EDF5EF]">No services listed yet</p>
+              <p className="text-sm text-[#4A5951] dark:text-[#9BB0A3] mt-1">
+                Service providers can add machinery and agricultural services manually from the Service Provider Hub.
+              </p>
+            </>
+          ) : (
+            <>
+              <p className="text-base font-semibold text-[#111C16] dark:text-[#EDF5EF]">{t.marketplace.noMatches}</p>
+              <p className="text-sm text-[#4A5951] dark:text-[#9BB0A3] mt-1">{t.marketplace.noMatchesHint}</p>
+              <button
+                type="button"
+                onClick={() => {
+                  setSelectedCategoryId('all');
+                  setDistrictFilter('all');
+                  setSearchQuery('');
+                  setAvailableOnly(false);
+                }}
+                className="mt-4 px-5 py-2.5 text-sm font-medium bg-emerald-700 text-white rounded-lg hover:bg-emerald-800 cursor-pointer"
+              >
+                {t.marketplace.resetFilters}
+              </button>
+            </>
+          )}
         </div>
       ) : (
         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
@@ -1102,14 +1188,14 @@ export function MarketplaceView({
             return (
               <article
                 key={svc.id}
-                className="bg-white border border-[#E2E8E4] rounded-xl overflow-hidden flex flex-col justify-between transition-transform duration-150 hover:-translate-y-0.5"
+                className="bg-white dark:bg-[#131D17] border border-[#E2E8E4] dark:border-[#26362C] rounded-xl overflow-hidden flex flex-col justify-between transition-transform duration-150 hover:-translate-y-0.5"
               >
                 <button
                   type="button"
                   onClick={() => openServiceDetail(svc)}
                   className="text-left cursor-pointer focus:outline-none"
                 >
-                  <div className="aspect-[4/3] bg-slate-100 overflow-hidden">
+                  <div className="aspect-[4/3] bg-slate-100 dark:bg-[#16221B] overflow-hidden">
                     <ServiceImage
                       imageKey={svc.imageKey}
                       photoUrls={svc.photoUrls}
@@ -1121,30 +1207,30 @@ export function MarketplaceView({
 
                   <div className="p-5 pb-3 space-y-2">
                     <div className="flex items-center justify-between gap-2">
-                      <h3 className="text-xl font-bold text-[#111C16] leading-tight">
+                      <h3 className="text-xl font-bold text-[#111C16] dark:text-[#EDF5EF] leading-tight">
                         {simpleTitle}
                       </h3>
 
                       {svc.reviewCount > 0 ? (
-                        <div className="flex items-center gap-1 text-xs font-mono-num text-[#111C16] shrink-0">
+                        <div className="flex items-center gap-1 text-xs font-mono-num text-[#111C16] dark:text-[#EDF5EF] shrink-0">
                           <Star className="w-3.5 h-3.5 fill-amber-500 text-amber-500" />
                           <span>{svc.ratingAvg}</span>
                         </div>
                       ) : (
-                        <span className="text-xs text-[#4A5951] shrink-0">
+                        <span className="text-xs text-[#4A5951] dark:text-[#9BB0A3] shrink-0">
                           {svc.isAvailable ? t.marketplace.available : t.marketplace.busy}
                         </span>
                       )}
                     </div>
 
-                    <div className="flex items-center flex-wrap gap-1.5 text-sm text-[#4A5951]">
+                    <div className="flex items-center flex-wrap gap-1.5 text-sm text-[#4A5951] dark:text-[#9BB0A3]">
                       <span>{svc.location}, {svc.district}</span>
                       <span aria-hidden="true">·</span>
                       <span className="font-mono-num">{svc.distanceKm} km {xt.fromYourAddress}</span>
                       {svc.horsepower ? (
                         <>
                           <span aria-hidden="true">·</span>
-                          <span className="font-mono-num font-semibold text-emerald-800">
+                          <span className="font-mono-num font-semibold text-emerald-800 dark:text-emerald-300">
                             {svc.horsepower} HP
                           </span>
                         </>
@@ -1152,7 +1238,7 @@ export function MarketplaceView({
                       {svc.providerVerified && (
                         <>
                           <span aria-hidden="true">·</span>
-                          <span className="inline-flex items-center gap-1 text-emerald-800 font-medium">
+                          <span className="inline-flex items-center gap-1 text-emerald-800 dark:text-emerald-300 font-medium">
                             <ShieldCheck className="w-3.5 h-3.5" />
                             <span>{t.marketplace.verified}</span>
                           </span>
@@ -1160,15 +1246,15 @@ export function MarketplaceView({
                       )}
                     </div>
 
-                    <div className="text-xs text-[#4A5951] truncate">{svc.providerName}</div>
+                    <div className="text-xs text-[#4A5951] dark:text-[#9BB0A3] truncate">{svc.providerName}</div>
                   </div>
                 </button>
 
-                <div className="px-5 py-4 border-t border-[#E2E8E4] flex items-center justify-between gap-3">
+                <div className="px-5 py-4 border-t border-[#E2E8E4] dark:border-[#26362C] flex items-center justify-between gap-3">
                   <div>
-                    <div className="font-mono-num text-lg font-bold text-[#111C16]">
+                    <div className="font-mono-num text-lg font-bold text-[#111C16] dark:text-[#EDF5EF]">
                       ₹{svc.price.toLocaleString('en-IN')}
-                      <span className="text-xs font-normal text-[#4A5951]">
+                      <span className="text-xs font-normal text-[#4A5951] dark:text-[#9BB0A3]">
                         {' '}
                         / {getUnitLabel(svc.priceUnit)}
                       </span>
@@ -1181,8 +1267,8 @@ export function MarketplaceView({
                       onClick={() => toggleCompare(svc.id)}
                       className={`px-3 py-2.5 min-h-[42px] text-xs font-medium rounded-lg border transition-colors cursor-pointer ${
                         isCompared
-                          ? 'bg-emerald-50 border-emerald-700 text-emerald-900'
-                          : 'bg-white border-[#E2E8E4] text-[#4A5951] hover:text-[#111C16]'
+                          ? 'bg-emerald-50 dark:bg-emerald-950/60 border-emerald-700 dark:border-emerald-500 text-emerald-900 dark:text-emerald-200'
+                          : 'bg-white dark:bg-[#101914] border-[#E2E8E4] dark:border-[#26362C] text-[#4A5951] dark:text-[#9BB0A3] hover:text-[#111C16] dark:hover:text-[#EDF5EF]'
                       }`}
                     >
                       {isCompared ? t.marketplace.selected : t.marketplace.compare}
@@ -1207,20 +1293,20 @@ export function MarketplaceView({
         <div
           role="dialog"
           aria-modal="true"
-          className="fixed inset-0 z-50 bg-black/45 flex items-center justify-center p-4"
+          className="fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex items-center justify-center p-4"
         >
-          <div className="bg-white border border-[#E2E8E4] rounded-xl max-w-4xl w-full max-h-[85vh] overflow-auto p-6">
-            <div className="flex items-center justify-between pb-4 border-b border-[#E2E8E4]">
+          <div className="bg-white dark:bg-[#131D17] border border-[#E2E8E4] dark:border-[#26362C] rounded-xl max-w-4xl w-full max-h-[85vh] overflow-auto p-6">
+            <div className="flex items-center justify-between pb-4 border-b border-[#E2E8E4] dark:border-[#26362C]">
               <div>
-                <h3 className="text-lg font-bold text-[#111C16]">{t.marketplace.compare}</h3>
-                <p className="text-xs text-[#4A5951] mt-0.5">
+                <h3 className="text-lg font-bold text-[#111C16] dark:text-[#EDF5EF]">{t.marketplace.compare}</h3>
+                <p className="text-xs text-[#4A5951] dark:text-[#9BB0A3] mt-0.5">
                   {effectiveCenter.name} ({effectiveCenter.district})
                 </p>
               </div>
               <button
                 type="button"
                 onClick={() => setShowCompareModal(false)}
-                className="p-2 text-[#4A5951] hover:text-[#111C16] rounded-lg"
+                className="p-2 text-[#4A5951] dark:text-[#9BB0A3] hover:text-[#111C16] dark:hover:text-[#EDF5EF] rounded-lg cursor-pointer"
               >
                 <X className="w-5 h-5" />
               </button>
@@ -1229,18 +1315,18 @@ export function MarketplaceView({
             <div className="overflow-x-auto mt-4">
               <table className="w-full text-left border-collapse text-sm">
                 <thead>
-                  <tr className="border-b border-[#E2E8E4] text-xs text-[#4A5951]">
+                  <tr className="border-b border-[#E2E8E4] dark:border-[#26362C] text-xs text-[#4A5951] dark:text-[#9BB0A3]">
                     <th className="py-3 pr-4 font-medium">{t.marketplace.tableService}</th>
                     {compareServices.map((svc) => (
-                      <th key={svc.id} className="py-3 px-4 font-semibold text-[#111C16]">
+                      <th key={svc.id} className="py-3 px-4 font-semibold text-[#111C16] dark:text-[#EDF5EF]">
                         {getSimpleCardTitle(svc)}
                       </th>
                     ))}
                   </tr>
                 </thead>
-                <tbody className="divide-y divide-[#E2E8E4]">
+                <tbody className="divide-y divide-[#E2E8E4] dark:divide-[#26362C] text-[#111C16] dark:text-[#EDF5EF]">
                   <tr>
-                    <td className="py-3 pr-4 text-xs text-[#4A5951]">{t.marketplace.tableRate}</td>
+                    <td className="py-3 pr-4 text-xs text-[#4A5951] dark:text-[#9BB0A3]">{t.marketplace.tableRate}</td>
                     {compareServices.map((svc) => (
                       <td key={svc.id} className="py-3 px-4 font-mono-num font-semibold">
                         ₹{svc.price.toLocaleString('en-IN')} / {getUnitLabel(svc.priceUnit)}
@@ -1248,7 +1334,7 @@ export function MarketplaceView({
                     ))}
                   </tr>
                   <tr>
-                    <td className="py-3 pr-4 text-xs text-[#4A5951]">{t.bookingModal.provider}</td>
+                    <td className="py-3 pr-4 text-xs text-[#4A5951] dark:text-[#9BB0A3]">{t.bookingModal.provider}</td>
                     {compareServices.map((svc) => (
                       <td key={svc.id} className="py-3 px-4">
                         {svc.providerName}
@@ -1256,7 +1342,7 @@ export function MarketplaceView({
                     ))}
                   </tr>
                   <tr>
-                    <td className="py-3 pr-4 text-xs text-[#4A5951]">{t.marketplace.tableDistance}</td>
+                    <td className="py-3 pr-4 text-xs text-[#4A5951] dark:text-[#9BB0A3]">{t.marketplace.tableDistance}</td>
                     {compareServices.map((svc) => (
                       <td key={svc.id} className="py-3 px-4 font-mono-num">
                         {svc.distanceKm} km ({svc.district})
@@ -1264,9 +1350,9 @@ export function MarketplaceView({
                     ))}
                   </tr>
                   <tr>
-                    <td className="py-3 pr-4 text-xs text-[#4A5951]">{t.bookingModal.equipmentSpecs}</td>
+                    <td className="py-3 pr-4 text-xs text-[#4A5951] dark:text-[#9BB0A3]">{t.bookingModal.equipmentSpecs}</td>
                     {compareServices.map((svc) => (
-                      <td key={svc.id} className="py-3 px-4 text-xs text-[#4A5951]">
+                      <td key={svc.id} className="py-3 px-4 text-xs text-[#4A5951] dark:text-[#9BB0A3]">
                         {[svc.brand, svc.horsepower ? `${svc.horsepower} HP` : '', svc.equipmentDetails]
                           .filter(Boolean)
                           .join(' · ') || 'Standard package'}
@@ -1297,27 +1383,27 @@ export function MarketplaceView({
         </div>
       )}
 
-      {/* Service Detail & Zepto-Style Farm Address Booking Modal */}
+      {/* Service Detail & Farm Address Booking Modal */}
       {activeService && (
         <div
           role="dialog"
           aria-modal="true"
-          className="fixed inset-0 z-50 bg-black/50 flex items-center justify-center p-4"
+          className="fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex items-center justify-center p-4"
         >
-          <div className="bg-white border border-[#E2E8E4] rounded-xl max-w-4xl w-full max-h-[90vh] overflow-y-auto">
-            <div className="sticky top-0 bg-white border-b border-[#E2E8E4] px-6 py-4 flex items-center justify-between gap-4 z-10">
+          <div className="bg-white dark:bg-[#131D17] border border-[#E2E8E4] dark:border-[#26362C] rounded-xl max-w-4xl w-full max-h-[90vh] overflow-y-auto">
+            <div className="sticky top-0 bg-white dark:bg-[#131D17] border-b border-[#E2E8E4] dark:border-[#26362C] px-6 py-4 flex items-center justify-between gap-4 z-10">
               <div>
-                <p className="text-xs text-emerald-800 font-medium">
+                <p className="text-xs text-emerald-800 dark:text-emerald-300 font-medium">
                   {t.categories[activeService.categoryId] ?? activeService.categoryName} · {activeService.subcategory}
                 </p>
-                <h3 className="text-xl font-bold text-[#111C16]">
+                <h3 className="text-xl font-bold text-[#111C16] dark:text-[#EDF5EF]">
                   {getSimpleCardTitle(activeService)}
                 </h3>
               </div>
               <button
                 type="button"
                 onClick={() => setActiveService(null)}
-                className="p-2 text-[#4A5951] hover:text-[#111C16] rounded-lg cursor-pointer"
+                className="p-2 text-[#4A5951] dark:text-[#9BB0A3] hover:text-[#111C16] dark:hover:text-[#EDF5EF] rounded-lg cursor-pointer"
               >
                 <X className="w-5 h-5" />
               </button>
@@ -1325,7 +1411,7 @@ export function MarketplaceView({
 
             <div className="p-6 grid grid-cols-1 lg:grid-cols-12 gap-8">
               <div className="lg:col-span-7 space-y-6">
-                <div className="aspect-[4/3] rounded-xl overflow-hidden border border-[#E2E8E4] bg-slate-100">
+                <div className="aspect-[4/3] rounded-xl overflow-hidden border border-[#E2E8E4] dark:border-[#26362C] bg-slate-100 dark:bg-[#16221B]">
                   {activePhotos.length > 0 ? (
                     <img
                       src={activePhotos[activePhotoIdx] || activePhotos[0]}
@@ -1350,7 +1436,7 @@ export function MarketplaceView({
                         type="button"
                         onClick={() => setActivePhotoIdx(idx)}
                         className={`w-16 h-12 rounded-lg overflow-hidden border shrink-0 cursor-pointer ${
-                          activePhotoIdx === idx ? 'border-emerald-700 ring-2 ring-emerald-700' : 'border-[#E2E8E4]'
+                          activePhotoIdx === idx ? 'border-emerald-700 ring-2 ring-emerald-700' : 'border-[#E2E8E4] dark:border-[#26362C]'
                         }`}
                       >
                         <img src={url} alt="" className="w-full h-full object-cover" />
@@ -1360,32 +1446,32 @@ export function MarketplaceView({
                 )}
 
                 <div>
-                  <h4 className="text-sm font-semibold text-[#111C16] mb-1.5">
+                  <h4 className="text-sm font-semibold text-[#111C16] dark:text-[#EDF5EF] mb-1.5">
                     {t.bookingModal.description}
                   </h4>
-                  <p className="text-sm text-[#4A5951] leading-relaxed">{activeService.description}</p>
+                  <p className="text-sm text-[#4A5951] dark:text-[#9BB0A3] leading-relaxed">{activeService.description}</p>
                 </div>
 
-                <div className="border-t border-[#E2E8E4] pt-4 grid grid-cols-1 sm:grid-cols-2 gap-4 text-sm">
+                <div className="border-t border-[#E2E8E4] dark:border-[#26362C] pt-4 grid grid-cols-1 sm:grid-cols-2 gap-4 text-sm">
                   <div>
-                    <div className="text-xs text-[#4A5951]">{t.bookingModal.provider}</div>
-                    <div className="font-medium text-[#111C16] flex items-center gap-1.5 mt-0.5">
+                    <div className="text-xs text-[#4A5951] dark:text-[#9BB0A3]">{t.bookingModal.provider}</div>
+                    <div className="font-medium text-[#111C16] dark:text-[#EDF5EF] flex items-center gap-1.5 mt-0.5">
                       <span>{activeService.providerName}</span>
                       {activeService.providerVerified && (
-                        <CheckCircle2 className="w-4 h-4 text-emerald-700" />
+                        <CheckCircle2 className="w-4 h-4 text-emerald-700 dark:text-emerald-400" />
                       )}
                     </div>
                   </div>
                   <div>
-                    <div className="text-xs text-[#4A5951]">{t.bookingModal.serviceArea}</div>
-                    <div className="font-medium text-[#111C16] mt-0.5">
+                    <div className="text-xs text-[#4A5951] dark:text-[#9BB0A3]">{t.bookingModal.serviceArea}</div>
+                    <div className="font-medium text-[#111C16] dark:text-[#EDF5EF] mt-0.5">
                       {activeService.location}, {activeService.district}
                     </div>
                   </div>
                   {(activeService.brand || activeService.horsepower || activeService.equipmentDetails) && (
                     <div>
-                      <div className="text-xs text-[#4A5951]">{t.bookingModal.equipmentSpecs}</div>
-                      <div className="font-medium text-[#111C16] mt-0.5">
+                      <div className="text-xs text-[#4A5951] dark:text-[#9BB0A3]">{t.bookingModal.equipmentSpecs}</div>
+                      <div className="font-medium text-[#111C16] dark:text-[#EDF5EF] mt-0.5">
                         {[
                           activeService.brand,
                           activeService.horsepower ? `${activeService.horsepower} HP` : '',
@@ -1399,17 +1485,17 @@ export function MarketplaceView({
                   )}
                   {activeService.additionalCharges && (
                     <div>
-                      <div className="text-xs text-[#4A5951]">{xt.additionalChargesLabel}</div>
-                      <div className="font-medium text-[#111C16] mt-0.5">
+                      <div className="text-xs text-[#4A5951] dark:text-[#9BB0A3]">{xt.additionalChargesLabel}</div>
+                      <div className="font-medium text-[#111C16] dark:text-[#EDF5EF] mt-0.5">
                         {activeService.additionalCharges}
                       </div>
                     </div>
                   )}
                 </div>
 
-                <div className="border-t border-[#E2E8E4] pt-4 space-y-3">
+                <div className="border-t border-[#E2E8E4] dark:border-[#26362C] pt-4 space-y-3">
                   <div className="flex items-center justify-between">
-                    <h4 className="text-sm font-semibold text-[#111C16]">
+                    <h4 className="text-sm font-semibold text-[#111C16] dark:text-[#EDF5EF]">
                       {t.bookingModal.farmerReviews} ({activeServiceReviews.length})
                     </h4>
                     <button
@@ -1418,7 +1504,7 @@ export function MarketplaceView({
                         setReportTarget(activeService);
                         setReportReason('');
                       }}
-                      className="inline-flex items-center gap-1.5 text-xs text-[#4A5951] hover:text-red-700 cursor-pointer"
+                      className="inline-flex items-center gap-1.5 text-xs text-[#4A5951] dark:text-[#9BB0A3] hover:text-red-700 dark:hover:text-red-400 cursor-pointer"
                     >
                       <Flag className="w-3.5 h-3.5" />
                       <span>{t.bookingModal.reportListing}</span>
@@ -1426,18 +1512,18 @@ export function MarketplaceView({
                   </div>
 
                   {activeServiceReviews.length === 0 ? (
-                    <p className="text-xs text-[#4A5951]">{t.bookingModal.noReviews}</p>
+                    <p className="text-xs text-[#4A5951] dark:text-[#9BB0A3]">{t.bookingModal.noReviews}</p>
                   ) : (
                     <div className="space-y-3">
                       {activeServiceReviews.map((rev) => (
-                        <div key={rev.id} className="border border-[#E2E8E4] rounded-lg p-3.5">
+                        <div key={rev.id} className="border border-[#E2E8E4] dark:border-[#26362C] rounded-lg p-3.5 bg-[#F7F9F7]/40 dark:bg-[#101914]">
                           <div className="flex items-center justify-between text-xs">
-                            <span className="font-semibold text-[#111C16]">{rev.farmerName}</span>
-                            <span className="font-mono-num text-amber-700 font-medium">
+                            <span className="font-semibold text-[#111C16] dark:text-[#EDF5EF]">{rev.farmerName}</span>
+                            <span className="font-mono-num text-amber-700 dark:text-amber-400 font-medium">
                               {rev.rating}/5 ★
                             </span>
                           </div>
-                          <p className="text-xs text-[#4A5951] mt-1.5">{rev.comment}</p>
+                          <p className="text-xs text-[#4A5951] dark:text-[#9BB0A3] mt-1.5">{rev.comment}</p>
                         </div>
                       ))}
                     </div>
@@ -1448,23 +1534,23 @@ export function MarketplaceView({
               <div className="lg:col-span-5">
                 <form
                   onSubmit={handleConfirmBooking}
-                  className="bg-[#F7F9F7] border border-[#E2E8E4] rounded-xl p-5 space-y-4 sticky top-20"
+                  className="bg-[#F7F9F7] dark:bg-[#101914] border border-[#E2E8E4] dark:border-[#26362C] rounded-xl p-5 space-y-4 sticky top-20"
                 >
-                  <div className="flex items-baseline justify-between pb-3 border-b border-[#E2E8E4]">
+                  <div className="flex items-baseline justify-between pb-3 border-b border-[#E2E8E4] dark:border-[#26362C]">
                     <div>
-                      <span className="font-mono-num text-2xl font-bold text-[#111C16]">
+                      <span className="font-mono-num text-2xl font-bold text-[#111C16] dark:text-[#EDF5EF]">
                         ₹{activeUnitPrice.toLocaleString('en-IN')}
                       </span>
-                      <span className="text-xs text-[#4A5951]"> / {getUnitLabel(selectedRateUnit)}</span>
+                      <span className="text-xs text-[#4A5951] dark:text-[#9BB0A3]"> / {getUnitLabel(selectedRateUnit)}</span>
                     </div>
-                    <span className="text-xs font-medium text-emerald-800">
+                    <span className="text-xs font-medium text-emerald-800 dark:text-emerald-300">
                       {activeService.isAvailable ? t.marketplace.available : t.marketplace.busy}
                     </span>
                   </div>
 
                   {rateOptionsForActive.length > 1 && (
                     <div>
-                      <label className="block text-xs font-medium text-[#111C16] mb-1.5">
+                      <label className="block text-xs font-medium text-[#111C16] dark:text-[#EDF5EF] mb-1.5">
                         {xt.selectRateUnitLabel}
                       </label>
                       <div className="grid grid-cols-3 gap-1.5">
@@ -1484,8 +1570,8 @@ export function MarketplaceView({
                             }}
                             className={`px-2 py-2 rounded-lg border text-xs font-semibold cursor-pointer ${
                               selectedRateUnit === opt.unit
-                                ? 'border-emerald-700 bg-emerald-50 text-emerald-950'
-                                : 'border-[#E2E8E4] bg-white text-[#4A5951]'
+                                ? 'border-emerald-700 bg-emerald-50 dark:bg-emerald-950/60 dark:border-emerald-500 text-emerald-950 dark:text-emerald-200'
+                                : 'border-[#E2E8E4] dark:border-[#26362C] bg-white dark:bg-[#131D17] text-[#4A5951] dark:text-[#9BB0A3]'
                             }`}
                           >
                             <div>₹{opt.price.toLocaleString('en-IN')}</div>
@@ -1497,7 +1583,7 @@ export function MarketplaceView({
                   )}
 
                   {bookingBanner && (
-                    <div className="p-3 bg-emerald-50 border border-emerald-700/30 rounded-lg text-xs text-emerald-900 font-medium space-y-2">
+                    <div className="p-3 bg-emerald-50 dark:bg-emerald-950/50 border border-emerald-700/30 dark:border-emerald-500/40 rounded-lg text-xs text-emerald-900 dark:text-emerald-200 font-medium space-y-2">
                       <p>{bookingBanner}</p>
                       <button
                         type="button"
@@ -1513,7 +1599,7 @@ export function MarketplaceView({
                   )}
 
                   {bookingError && (
-                    <div className="p-3 bg-red-50 border border-red-300 rounded-lg text-xs text-red-800">
+                    <div role="alert" className="p-3 bg-red-50 dark:bg-red-950/40 border border-red-300 dark:border-red-800/60 rounded-lg text-xs text-red-800 dark:text-red-200">
                       {bookingError}
                     </div>
                   )}
@@ -1543,25 +1629,25 @@ export function MarketplaceView({
                   })()}
 
                   <div>
-                    <label className="block text-xs font-medium text-[#111C16] mb-1">
+                    <label className="block text-xs font-medium text-[#111C16] dark:text-[#EDF5EF] mb-1">
                       {getBookingTypeForService(activeService) === 'machinery'
                         ? 'Rental Date'
                         : t.bookingModal.requiredDate}
                     </label>
                     <div className="relative">
-                      <Calendar className="w-4 h-4 text-[#4A5951] absolute left-3 top-1/2 -translate-y-1/2" />
+                      <Calendar className="w-4 h-4 text-[#4A5951] dark:text-[#9BB0A3] absolute left-3 top-1/2 -translate-y-1/2" />
                       <input
                         type="date"
                         required
                         value={scheduledDate}
                         onChange={(e) => setScheduledDate(e.target.value)}
-                        className="w-full pl-9 pr-3 py-2.5 bg-white border border-[#E2E8E4] rounded-lg text-sm"
+                        className="w-full pl-9 pr-3 py-2.5 bg-white dark:bg-[#131D17] border border-[#E2E8E4] dark:border-[#26362C] rounded-lg text-sm text-[#111C16] dark:text-[#EDF5EF]"
                       />
                     </div>
                   </div>
 
                   <div>
-                    <label className="block text-xs font-medium text-[#111C16] mb-1">
+                    <label className="block text-xs font-medium text-[#111C16] dark:text-[#EDF5EF] mb-1">
                       {t.bookingModal.preferredTime}
                     </label>
                     <div className="flex items-center gap-2">
@@ -1578,9 +1664,9 @@ export function MarketplaceView({
                             const h = Math.min(12, Math.max(1, parseInt(timeHour, 10) || 7));
                             setTimeHour(String(h).padStart(2, '0'));
                           }}
-                          className="w-full px-3 py-2.5 bg-white border border-[#E2E8E4] rounded-lg text-sm text-center font-mono-num"
+                          className="w-full px-3 py-2.5 bg-white dark:bg-[#131D17] border border-[#E2E8E4] dark:border-[#26362C] rounded-lg text-sm text-center font-mono-num text-[#111C16] dark:text-[#EDF5EF]"
                         />
-                        <span className="font-bold text-[#4A5951]">:</span>
+                        <span className="font-bold text-[#4A5951] dark:text-[#9BB0A3]">:</span>
                         <input
                           type="number"
                           min={0}
@@ -1593,11 +1679,11 @@ export function MarketplaceView({
                             const m = Math.min(59, Math.max(0, parseInt(timeMinute, 10) || 0));
                             setTimeMinute(String(m).padStart(2, '0'));
                           }}
-                          className="w-full px-3 py-2.5 bg-white border border-[#E2E8E4] rounded-lg text-sm text-center font-mono-num"
+                          className="w-full px-3 py-2.5 bg-white dark:bg-[#131D17] border border-[#E2E8E4] dark:border-[#26362C] rounded-lg text-sm text-center font-mono-num text-[#111C16] dark:text-[#EDF5EF]"
                         />
                       </div>
 
-                      <div className="flex items-center p-1 bg-white border border-[#E2E8E4] rounded-lg shrink-0">
+                      <div className="flex items-center p-1 bg-white dark:bg-[#131D17] border border-[#E2E8E4] dark:border-[#26362C] rounded-lg shrink-0">
                         {(['AM', 'PM'] as const).map((period) => (
                           <button
                             key={period}
@@ -1606,7 +1692,7 @@ export function MarketplaceView({
                             className={`px-3 py-1.5 text-xs font-semibold rounded-md transition-colors cursor-pointer ${
                               timePeriod === period
                                 ? 'bg-emerald-700 text-white'
-                                : 'text-[#4A5951] hover:text-[#111C16]'
+                                : 'text-[#4A5951] dark:text-[#9BB0A3] hover:text-[#111C16] dark:hover:text-[#EDF5EF]'
                             }`}
                           >
                             {period}
@@ -1616,12 +1702,14 @@ export function MarketplaceView({
                     </div>
                   </div>
 
-                  {/* Farm Address + Permission-Gated GPS Sharing */}
+                  {/* Farm Address + Karnataka 31 Districts + Interactive GPS Map Picker */}
                   <LocationPermissionSection
                     t={t}
                     language={language}
                     farmerAddresses={farmerAddresses}
                     selectedBookingAddressId={selectedBookingAddressId}
+                    serviceState={bookingState}
+                    serviceDistrict={bookingDistrict}
                     serviceLocation={serviceLocation}
                     farmerLat={farmerLat}
                     farmerLng={farmerLng}
@@ -1632,8 +1720,13 @@ export function MarketplaceView({
                     }
                     capturingGps={capturingGps}
                     gpsLocationMsg={gpsLocationMsg}
+                    gpsError={gpsError}
+                    gpsConfirmed={gpsConfirmed}
+                    resolvingAddress={resolvingBookingAddress}
                     onOpenAddressBook={() => onOpenAddressBook('add')}
                     onSelectAddressCard={handleSelectBookingAddressCard}
+                    onChangeServiceState={setBookingState}
+                    onChangeServiceDistrict={setBookingDistrict}
                     onChangeServiceLocation={setServiceLocation}
                     onToggleLocationPermission={(granted) =>
                       setServiceFormState((prev) =>
@@ -1641,6 +1734,8 @@ export function MarketplaceView({
                       )
                     }
                     onCaptureGps={handleCaptureBookingGps}
+                    onMapCoordsChange={handleBookingMapCoordsChange}
+                    onConfirmMapLocation={handleConfirmBookingMapLocation}
                   />
 
                   {/* Quantity / Duration Stepper (hide redundant acres box when harvester/spraying is already billing per acre) */}
@@ -1650,7 +1745,7 @@ export function MarketplaceView({
                     selectedRateUnit === 'acre'
                   ) && (
                     <div>
-                      <label className="block text-xs font-medium text-[#111C16] mb-1">
+                      <label className="block text-xs font-medium text-[#111C16] dark:text-[#EDF5EF] mb-1">
                         {xt.durationAreaLabel} ({getUnitLabel(selectedRateUnit)})
                       </label>
                       <div className="flex items-center gap-2">
@@ -1662,7 +1757,7 @@ export function MarketplaceView({
                             const next = Math.max(step, Math.round((parsedQuantity - step) * 10) / 10);
                             setQuantityText(String(next));
                           }}
-                          className="w-11 h-11 bg-white border border-[#E2E8E4] rounded-lg text-base font-bold text-[#111C16] hover:bg-slate-50 cursor-pointer shrink-0"
+                          className="w-11 h-11 bg-white dark:bg-[#131D17] border border-[#E2E8E4] dark:border-[#26362C] rounded-lg text-base font-bold text-[#111C16] dark:text-[#EDF5EF] hover:bg-slate-50 dark:hover:bg-[#1E2E24] cursor-pointer shrink-0"
                         >
                           -
                         </button>
@@ -1680,7 +1775,7 @@ export function MarketplaceView({
                             );
                             setQuantityText(String(normalized));
                           }}
-                          className="w-full px-3 py-2.5 bg-white border border-[#E2E8E4] rounded-lg text-sm text-center font-mono-num"
+                          className="w-full px-3 py-2.5 bg-white dark:bg-[#131D17] border border-[#E2E8E4] dark:border-[#26362C] rounded-lg text-sm text-center font-mono-num text-[#111C16] dark:text-[#EDF5EF]"
                         />
                         <button
                           type="button"
@@ -1690,7 +1785,7 @@ export function MarketplaceView({
                             const next = Math.min(500, Math.round((parsedQuantity + step) * 10) / 10);
                             setQuantityText(String(next));
                           }}
-                          className="w-11 h-11 bg-white border border-[#E2E8E4] rounded-lg text-base font-bold text-[#111C16] hover:bg-slate-50 cursor-pointer shrink-0"
+                          className="w-11 h-11 bg-white dark:bg-[#131D17] border border-[#E2E8E4] dark:border-[#26362C] rounded-lg text-base font-bold text-[#111C16] dark:text-[#EDF5EF] hover:bg-slate-50 dark:hover:bg-[#1E2E24] cursor-pointer shrink-0"
                         >
                           +
                         </button>
@@ -1700,7 +1795,7 @@ export function MarketplaceView({
 
                   <div>
                     <div className="flex flex-wrap items-center justify-between gap-2 mb-1">
-                      <label className="block text-xs font-medium text-[#111C16]">
+                      <label className="block text-xs font-medium text-[#111C16] dark:text-[#EDF5EF]">
                         {t.bookingModal.instructions}
                       </label>
                       <VoiceMicButton
@@ -1717,13 +1812,13 @@ export function MarketplaceView({
                       value={notes}
                       onChange={(e) => setNotes(e.target.value)}
                       placeholder={xt.voiceHintOptional}
-                      className="w-full px-3 py-2 bg-white border border-[#E2E8E4] rounded-lg text-sm resize-none"
+                      className="w-full px-3 py-2 bg-white dark:bg-[#131D17] border border-[#E2E8E4] dark:border-[#26362C] rounded-lg text-sm text-[#111C16] dark:text-[#EDF5EF] placeholder:text-slate-400 dark:placeholder:text-slate-500 resize-none"
                     />
                   </div>
 
-                  <div className="pt-2 border-t border-[#E2E8E4] space-y-3">
+                  <div className="pt-2 border-t border-[#E2E8E4] dark:border-[#26362C] space-y-3">
                     <div>
-                      <div className="text-xs font-medium text-[#111C16] mb-1.5">
+                      <div className="text-xs font-medium text-[#111C16] dark:text-[#EDF5EF] mb-1.5">
                         {t.bookingModal.paymentMethod}
                       </div>
                       <div className="grid grid-cols-2 gap-2">
@@ -1732,8 +1827,8 @@ export function MarketplaceView({
                           onClick={() => setPayNowTestMode(false)}
                           className={`p-2.5 rounded-lg border text-left transition-colors cursor-pointer ${
                             !payNowTestMode
-                              ? 'border-emerald-700 bg-emerald-50 text-[#111C16] ring-1 ring-emerald-700'
-                              : 'border-[#E2E8E4] bg-white text-[#4A5951]'
+                              ? 'border-emerald-700 dark:border-emerald-500 bg-emerald-50 dark:bg-emerald-950/60 text-[#111C16] dark:text-[#EDF5EF] ring-1 ring-emerald-700 dark:ring-emerald-500'
+                              : 'border-[#E2E8E4] dark:border-[#26362C] bg-white dark:bg-[#131D17] text-[#4A5951] dark:text-[#9BB0A3]'
                           }`}
                         >
                           <div className="text-xs font-bold">{t.bookingModal.payOnSpotTitle}</div>
@@ -1746,8 +1841,8 @@ export function MarketplaceView({
                           onClick={() => setPayNowTestMode(true)}
                           className={`p-2.5 rounded-lg border text-left transition-colors cursor-pointer ${
                             payNowTestMode
-                              ? 'border-emerald-700 bg-emerald-50 text-[#111C16] ring-1 ring-emerald-700'
-                              : 'border-[#E2E8E4] bg-white text-[#4A5951]'
+                              ? 'border-emerald-700 dark:border-emerald-500 bg-emerald-50 dark:bg-emerald-950/60 text-[#111C16] dark:text-[#EDF5EF] ring-1 ring-emerald-700 dark:ring-emerald-500'
+                              : 'border-[#E2E8E4] dark:border-[#26362C] bg-white dark:bg-[#131D17] text-[#4A5951] dark:text-[#9BB0A3]'
                           }`}
                         >
                           <div className="text-xs font-bold">{t.bookingModal.payOnlineTitle}</div>
@@ -1774,9 +1869,9 @@ export function MarketplaceView({
                         serviceDetails: preview.serviceDetails,
                       });
                       return (
-                        <div className="bg-white border border-[#E2E8E4] rounded-lg p-3 space-y-1.5 text-xs">
-                          <div className="font-bold text-[#111C16]">{xt.bookingSummaryTitle}</div>
-                          <div className="flex justify-between text-[#4A5951]">
+                        <div className="bg-white dark:bg-[#131D17] border border-[#E2E8E4] dark:border-[#26362C] rounded-lg p-3 space-y-1.5 text-xs">
+                          <div className="font-bold text-[#111C16] dark:text-[#EDF5EF]">{xt.bookingSummaryTitle}</div>
+                          <div className="flex justify-between text-[#4A5951] dark:text-[#9BB0A3]">
                             <span>{getSimpleCardTitle(activeService)}</span>
                             <span className="font-mono-num">
                               {parsedQuantity} × ₹{activeUnitPrice.toLocaleString('en-IN')} /{' '}
@@ -1784,30 +1879,36 @@ export function MarketplaceView({
                             </span>
                           </div>
                           {detailEntries.map((entry) => (
-                            <div key={entry.label} className="flex justify-between gap-2 text-[#4A5951]">
+                            <div key={entry.label} className="flex justify-between gap-2 text-[#4A5951] dark:text-[#9BB0A3]">
                               <span>{entry.label}</span>
-                              <span className="font-medium text-[#111C16] text-right truncate max-w-[190px]">
+                              <span className="font-medium text-[#111C16] dark:text-[#EDF5EF] text-right truncate max-w-[190px]">
                                 {entry.value}
                               </span>
                             </div>
                           ))}
-                          <div className="flex justify-between text-[#4A5951]">
+                          <div className="flex justify-between text-[#4A5951] dark:text-[#9BB0A3]">
+                            <span>{xt.districtLabel}</span>
+                            <span className="font-medium text-[#111C16] dark:text-[#EDF5EF] text-right truncate max-w-[180px]">
+                              {bookingDistrict || selectedHub.district}
+                            </span>
+                          </div>
+                          <div className="flex justify-between text-[#4A5951] dark:text-[#9BB0A3]">
                             <span>{t.bookingModal.farmLocation}</span>
-                            <span className="truncate max-w-[180px] text-right font-medium text-[#111C16]">
+                            <span className="truncate max-w-[180px] text-right font-medium text-[#111C16] dark:text-[#EDF5EF]">
                               {serviceLocation}
                             </span>
                           </div>
-                          <div className="flex justify-between text-[#4A5951]">
+                          <div className="flex justify-between text-[#4A5951] dark:text-[#9BB0A3]">
                             <span>GPS Sharing</span>
-                            <span className="font-medium text-emerald-800">
+                            <span className="font-medium text-emerald-800 dark:text-emerald-300">
                               {curState.locationPermissionGranted && typeof farmerLat === 'number'
                                 ? 'Permitted (Exact Pin)'
                                 : 'Address Only (Private)'}
                             </span>
                           </div>
-                          <div className="flex items-center justify-between text-sm font-bold text-[#111C16] pt-1.5 border-t border-[#E2E8E4]">
+                          <div className="flex items-center justify-between text-sm font-bold text-[#111C16] dark:text-[#EDF5EF] pt-1.5 border-t border-[#E2E8E4] dark:border-[#26362C]">
                             <span>{t.bookingModal.estimatedTotal}</span>
-                            <span className="font-mono-num text-base text-emerald-800">
+                            <span className="font-mono-num text-base text-emerald-800 dark:text-emerald-300">
                               ₹{Math.round(activeUnitPrice * parsedQuantity).toLocaleString('en-IN')}
                             </span>
                           </div>
@@ -1839,27 +1940,27 @@ export function MarketplaceView({
         <div
           role="dialog"
           aria-modal="true"
-          className="fixed inset-0 z-50 bg-black/50 flex items-center justify-center p-4"
+          className="fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex items-center justify-center p-4"
         >
           <form
             onSubmit={handleReportSubmit}
-            className="bg-white border border-[#E2E8E4] rounded-xl max-w-md w-full p-6 space-y-4"
+            className="bg-white dark:bg-[#131D17] border border-[#E2E8E4] dark:border-[#26362C] rounded-xl max-w-md w-full p-6 space-y-4"
           >
             <div className="flex items-center justify-between">
-              <h3 className="text-base font-bold text-[#111C16]">{t.bookingModal.reportListing}</h3>
+              <h3 className="text-base font-bold text-[#111C16] dark:text-[#EDF5EF]">{t.bookingModal.reportListing}</h3>
               <button
                 type="button"
                 onClick={() => setReportTarget(null)}
-                className="p-1 text-[#4A5951] hover:text-[#111C16]"
+                className="p-1 text-[#4A5951] dark:text-[#9BB0A3] hover:text-[#111C16] dark:hover:text-[#EDF5EF] cursor-pointer"
               >
                 <X className="w-4 h-4" />
               </button>
             </div>
-            <p className="text-xs text-[#4A5951]">
+            <p className="text-xs text-[#4A5951] dark:text-[#9BB0A3]">
               {getSimpleCardTitle(reportTarget)} ({reportTarget.providerName})
             </p>
             {reportError && (
-              <div role="alert" className="p-2.5 bg-red-50 border border-red-200 rounded-lg text-xs text-red-800">
+              <div role="alert" className="p-2.5 bg-red-50 dark:bg-red-950/40 border border-red-200 dark:border-red-800/60 rounded-lg text-xs text-red-800 dark:text-red-200">
                 {reportError}
               </div>
             )}
@@ -1880,7 +1981,7 @@ export function MarketplaceView({
               value={reportReason}
               onChange={(e) => setReportReason(e.target.value)}
               placeholder="Describe the issue..."
-              className="w-full px-3 py-2 border border-[#E2E8E4] rounded-lg text-sm"
+              className="w-full px-3 py-2 bg-white dark:bg-[#101914] border border-[#E2E8E4] dark:border-[#26362C] rounded-lg text-sm text-[#111C16] dark:text-[#EDF5EF] placeholder:text-slate-400 dark:placeholder:text-slate-500"
             />
             <div className="flex justify-end gap-2">
               <button
@@ -1889,14 +1990,14 @@ export function MarketplaceView({
                   setReportTarget(null);
                   setReportError(null);
                 }}
-                className="px-3.5 py-2 text-xs font-medium border border-[#E2E8E4] rounded-lg"
+                className="px-3.5 py-2 text-xs font-medium border border-[#E2E8E4] dark:border-[#26362C] text-[#111C16] dark:text-[#EDF5EF] rounded-lg hover:bg-slate-50 dark:hover:bg-[#1E2E24] cursor-pointer"
               >
                 Cancel
               </button>
               <button
                 type="submit"
                 disabled={reportSubmitting}
-                className="px-4 py-2 text-xs font-medium bg-emerald-700 text-white rounded-lg hover:bg-emerald-800 disabled:opacity-50"
+                className="px-4 py-2 text-xs font-medium bg-emerald-700 text-white rounded-lg hover:bg-emerald-800 disabled:opacity-50 cursor-pointer"
               >
                 {reportSubmitting ? 'Submitting...' : 'Submit'}
               </button>

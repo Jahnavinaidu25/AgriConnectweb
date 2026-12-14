@@ -534,6 +534,8 @@ service cloud.firestore {
         && exists(/databases/$(database)/documents/services/$(incoming().serviceId))
         && get(/databases/$(database)/documents/services/$(incoming().serviceId)).data.providerId == incoming().providerId
         && get(/databases/$(database)/documents/services/$(incoming().serviceId)).data.isActive == true
+        && (!('isDisabled' in get(/databases/$(database)/documents/services/$(incoming().serviceId)).data)
+            || get(/databases/$(database)/documents/services/$(incoming().serviceId)).data.isDisabled == false)
         && incoming().createdAt == request.time
         && incoming().updatedAt == request.time;
       allow update: if isVerifiedUser()
@@ -695,8 +697,26 @@ service cloud.firestore {
         && (
           incoming().recipientId == request.auth.uid
           || isAdmin()
-          || (incoming().bookingId != '' && exists(/databases/$(database)/documents/bookings/$(incoming().bookingId)))
-          || (incoming().bookingId != '' && existsAfter(/databases/$(database)/documents/bookings/$(incoming().bookingId)))
+          || (
+            incoming().bookingId != ''
+            && exists(/databases/$(database)/documents/bookings/$(incoming().bookingId))
+            && (
+              (
+                get(/databases/$(database)/documents/bookings/$(incoming().bookingId)).data.farmerId == request.auth.uid
+                && get(/databases/$(database)/documents/bookings/$(incoming().bookingId)).data.providerId == incoming().recipientId
+              )
+              || (
+                get(/databases/$(database)/documents/bookings/$(incoming().bookingId)).data.providerId == request.auth.uid
+                && get(/databases/$(database)/documents/bookings/$(incoming().bookingId)).data.farmerId == incoming().recipientId
+              )
+            )
+          )
+          || (
+            incoming().bookingId != ''
+            && existsAfter(/databases/$(database)/documents/bookings/$(incoming().bookingId))
+            && getAfter(/databases/$(database)/documents/bookings/$(incoming().bookingId)).data.farmerId == request.auth.uid
+            && getAfter(/databases/$(database)/documents/bookings/$(incoming().bookingId)).data.providerId == incoming().recipientId
+          )
         );
       allow update: if isSignedIn()
         && isValidId(notificationId)

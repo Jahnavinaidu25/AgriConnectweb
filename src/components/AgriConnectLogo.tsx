@@ -22,8 +22,8 @@ export function AgriConnectLogo({
   const iconDimension = size === 'sm' ? 'w-7 h-7' : 'w-9 h-9';
   const textClass =
     size === 'sm'
-      ? 'text-base font-bold tracking-tight text-[#111C16] font-display whitespace-nowrap'
-      : 'text-xl font-bold tracking-tight text-[#111C16] font-display whitespace-nowrap';
+      ? 'text-base font-bold tracking-tight text-[#111C16] dark:text-[#EDF5EF] font-display whitespace-nowrap'
+      : 'text-xl font-bold tracking-tight text-[#111C16] dark:text-[#EDF5EF] font-display whitespace-nowrap';
 
   return (
     <span className={`inline-flex items-center gap-2.5 shrink-0 ${className}`}>
@@ -139,7 +139,7 @@ export function AgriConnectLogo({
 
       {showWordmark && (
         <span className={textClass}>
-          village<span className="text-emerald-700">AgriConnect</span>
+          village<span className="text-emerald-700 dark:text-emerald-400">AgriConnect</span>
         </span>
       )}
     </span>

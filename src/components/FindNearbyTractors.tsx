@@ -20,7 +20,7 @@ import {
   formatShortAddress,
 } from '../types/marketplace';
 import { ServiceImage } from './ServiceImage';
-import { detectDeviceLocation } from '../utils/geolocation';
+import { detectLiveFarmGps, reverseGeocodeCoords } from '../utils/geolocation';
 
 interface FindNearbyTractorsProps {
   t: TranslationBundle;
@@ -52,8 +52,10 @@ export function FindNearbyTractors({
   const xt = EXTRA_TRANSLATIONS[language];
 
   const [gpsCoords, setGpsCoords] = useState<{ lat: number; lng: number } | null>(null);
+  const [gpsPlaceLabel, setGpsPlaceLabel] = useState<string | null>(null);
   const [gpsLoading, setGpsLoading] = useState(false);
   const [gpsNotice, setGpsNotice] = useState<string | null>(null);
+  const [gpsError, setGpsError] = useState<string | null>(null);
 
   const [tractorCategory, setTractorCategory] = useState<string>('all');
   const [minHp, setMinHp] = useState<number>(0);
@@ -65,7 +67,7 @@ export function FindNearbyTractors({
     if (gpsCoords) {
       return {
         name: xt.gpsActiveLabel,
-        district: `${gpsCoords.lat.toFixed(3)}, ${gpsCoords.lng.toFixed(3)}`,
+        district: gpsPlaceLabel || `${gpsCoords.lat.toFixed(3)}, ${gpsCoords.lng.toFixed(3)}`,
         lat: gpsCoords.lat,
         lng: gpsCoords.lng,
       };
@@ -134,22 +136,42 @@ export function FindNearbyTractors({
 
   const handleRequestGps = async () => {
     setGpsLoading(true);
-    setGpsNotice(xt.gpsDetecting);
-    const result = await detectDeviceLocation({
-      lat: activeAddress?.lat ?? selectedHub.lat,
-      lng: activeAddress?.lng ?? selectedHub.lng,
-    });
-    setGpsLoading(false);
-    if (result.coords && (result.source === 'gps' || result.source === 'network')) {
-      setGpsCoords(result.coords);
-      setGpsNotice(
-        result.source === 'gps'
-          ? `${xt.gpsAttachedMsg}: ${result.coords.lat.toFixed(4)}, ${result.coords.lng.toFixed(4)}`
-          : `${xt.gpsApproximateMsg}${result.cityHint ? ` (${result.cityHint})` : ''}: ${result.coords.lat.toFixed(4)}, ${result.coords.lng.toFixed(4)}`,
-      );
-    } else {
+    setGpsError(null);
+    setGpsNotice(xt.gpsDetectingAddress);
+    const result = await detectLiveFarmGps();
+    if (!result.coords) {
+      setGpsLoading(false);
       setGpsCoords(null);
-      setGpsNotice(xt.gpsHubFallbackMsg);
+      setGpsPlaceLabel(null);
+      setGpsNotice(null);
+      const errMap: Record<string, string> = {
+        denied: xt.gpsErrorDenied,
+        timeout: xt.gpsErrorTimeout,
+        insecure_context: xt.gpsErrorInsecure,
+        unsupported: xt.gpsErrorUnsupported,
+        unavailable: xt.gpsErrorUnavailable,
+      };
+      setGpsError(errMap[result.errorReason || 'unavailable'] || xt.gpsErrorUnavailable);
+      return;
+    }
+
+    setGpsCoords(result.coords);
+    try {
+      const geo = await reverseGeocodeCoords(result.coords.lat, result.coords.lng);
+      const placeParts = [geo?.village, geo?.taluk, geo?.district, geo?.state].filter(Boolean);
+      const label = placeParts.length > 0 ? placeParts.join(', ') : geo?.formattedAddress || '';
+      if (label) {
+        setGpsPlaceLabel(label);
+        setGpsNotice(`${xt.gpsAttachedMsg}: ${label} (${result.coords.lat.toFixed(4)}, ${result.coords.lng.toFixed(4)})`);
+      } else {
+        setGpsPlaceLabel(null);
+        setGpsNotice(`${xt.gpsAttachedMsg}: ${result.coords.lat.toFixed(4)}, ${result.coords.lng.toFixed(4)}`);
+      }
+    } catch {
+      setGpsPlaceLabel(null);
+      setGpsNotice(`${xt.gpsAttachedMsg}: ${result.coords.lat.toFixed(4)}, ${result.coords.lng.toFixed(4)}`);
+    } finally {
+      setGpsLoading(false);
     }
   };
 
@@ -157,18 +179,23 @@ export function FindNearbyTractors({
     <section
       id="find-nearby-tractors"
       aria-label={xt.findTractorsTitle}
-      className="bg-white border border-[#E2E8E4] rounded-xl p-5 sm:p-6 space-y-5"
+      className="bg-white dark:bg-[#131D17] border border-[#E2E8E4] dark:border-[#26362C] rounded-xl p-5 sm:p-6 space-y-5 transition-colors"
     >
-      <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4 pb-4 border-b border-[#E2E8E4]">
+      <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4 pb-4 border-b border-[#E2E8E4] dark:border-[#26362C]">
         <div className="flex items-start gap-3">
-          <div className="w-10 h-10 rounded-lg bg-emerald-50 border border-emerald-700/20 text-emerald-700 flex items-center justify-center shrink-0">
+          <div className="w-10 h-10 rounded-lg bg-emerald-50 dark:bg-emerald-950/60 border border-emerald-700/20 dark:border-emerald-500/30 text-emerald-700 dark:text-emerald-400 flex items-center justify-center shrink-0">
             <Tractor className="w-5 h-5" />
           </div>
           <div>
-            <h2 className="text-xl font-bold text-[#111C16]">{xt.findTractorsTitle}</h2>
-            <p className="text-xs text-[#4A5951] mt-0.5">
-              {activeAddress ? formatShortAddress(activeAddress) : `${searchCenter.name} (${searchCenter.district})`} ·{' '}
-              <span className="font-mono-num font-semibold text-emerald-800">
+            <h2 className="text-xl font-bold text-[#111C16] dark:text-[#EDF5EF]">{xt.findTractorsTitle}</h2>
+            <p className="text-xs text-[#4A5951] dark:text-[#9BB0A3] mt-0.5">
+              {gpsCoords && gpsPlaceLabel
+                ? gpsPlaceLabel
+                : activeAddress
+                  ? formatShortAddress(activeAddress)
+                  : `${searchCenter.name} (${searchCenter.district})`}{' '}
+              ·{' '}
+              <span className="font-mono-num font-semibold text-emerald-800 dark:text-emerald-300">
                 {tractorListings.length}
               </span>{' '}
               {t.marketplace.listingsShown}
@@ -181,10 +208,10 @@ export function FindNearbyTractors({
             type="button"
             disabled={gpsLoading}
             onClick={handleRequestGps}
-            className={`inline-flex items-center gap-1.5 px-3.5 py-2 min-h-[44px] text-xs font-semibold rounded-lg border transition-colors cursor-pointer ${
+            className={`inline-flex items-center gap-1.5 px-3.5 py-2 min-h-[44px] text-xs font-semibold rounded-lg border transition-colors cursor-pointer disabled:opacity-60 ${
               gpsCoords
                 ? 'bg-emerald-700 text-white border-emerald-700'
-                : 'bg-[#F7F9F7] text-[#111C16] border-[#E2E8E4] hover:bg-emerald-50'
+                : 'bg-[#F7F9F7] dark:bg-[#101914] text-[#111C16] dark:text-[#EDF5EF] border-[#E2E8E4] dark:border-[#26362C] hover:bg-emerald-50 dark:hover:bg-[#1E2E24]'
             }`}
           >
             <LocateFixed className="w-3.5 h-3.5" />
@@ -193,15 +220,20 @@ export function FindNearbyTractors({
                 ? xt.gpsDetecting
                 : gpsCoords
                   ? `${xt.gpsActiveLabel} (${gpsCoords.lat.toFixed(2)}, ${gpsCoords.lng.toFixed(2)})`
-                  : xt.useGpsLocation}
+                  : xt.detectLocationBtn}
             </span>
           </button>
 
           {gpsCoords && (
             <button
               type="button"
-              onClick={() => setGpsCoords(null)}
-              className="px-3 py-2 text-xs font-medium bg-white border border-[#E2E8E4] text-[#4A5951] rounded-lg hover:text-[#111C16] cursor-pointer"
+              onClick={() => {
+                setGpsCoords(null);
+                setGpsPlaceLabel(null);
+                setGpsNotice(null);
+                setGpsError(null);
+              }}
+              className="px-3 py-2 text-xs font-medium bg-white dark:bg-[#131D17] border border-[#E2E8E4] dark:border-[#26362C] text-[#4A5951] dark:text-[#9BB0A3] rounded-lg hover:text-[#111C16] dark:hover:text-[#EDF5EF] cursor-pointer"
             >
               {xt.activeAddressLabel}
             </button>
@@ -211,7 +243,7 @@ export function FindNearbyTractors({
             <button
               type="button"
               onClick={onOpenCompare}
-              className="inline-flex items-center gap-1.5 px-3 py-2 bg-emerald-50 border border-emerald-700/30 text-emerald-900 rounded-lg text-xs font-semibold cursor-pointer"
+              className="inline-flex items-center gap-1.5 px-3 py-2 bg-emerald-50 dark:bg-emerald-950/60 border border-emerald-700/30 dark:border-emerald-500/40 text-emerald-900 dark:text-emerald-200 rounded-lg text-xs font-semibold cursor-pointer"
             >
               <Columns3 className="w-3.5 h-3.5" />
               <span>
@@ -222,23 +254,32 @@ export function FindNearbyTractors({
         </div>
       </div>
 
-      {gpsNotice && (
-        <div className="p-3 bg-amber-50 border border-amber-200 rounded-lg text-xs text-amber-900">
+      {gpsError && (
+        <div
+          role="alert"
+          className="p-3 bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-800/60 rounded-lg text-xs text-amber-900 dark:text-amber-200"
+        >
+          {gpsError}
+        </div>
+      )}
+
+      {gpsNotice && !gpsError && (
+        <div className="p-3 bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-200 dark:border-emerald-700/40 rounded-lg text-xs text-emerald-900 dark:text-emerald-200">
           {gpsNotice}
         </div>
       )}
 
-      {/* Zepto-style Active Farm Land Address Banner */}
-      <div className="bg-[#F7F9F7] border border-[#E2E8E4] rounded-xl p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+      {/* Active Farm Land Address Banner */}
+      <div className="bg-[#F7F9F7] dark:bg-[#101914] border border-[#E2E8E4] dark:border-[#26362C] rounded-xl p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
         <div className="flex items-start gap-2.5">
-          <MapPin className="w-4 h-4 text-emerald-700 mt-0.5 shrink-0" />
+          <MapPin className="w-4 h-4 text-emerald-700 dark:text-emerald-400 mt-0.5 shrink-0" />
           <div>
-            <div className="text-xs font-bold text-[#111C16]">
+            <div className="text-xs font-bold text-[#111C16] dark:text-[#EDF5EF]">
               {activeAddress
                 ? `${xt.activeAddressLabel}: ${activeAddress.label}`
                 : `${xt.activeAddressLabel}: ${selectedHub.name} (${selectedHub.district})`}
             </div>
-            <p className="text-xs text-[#4A5951] mt-0.5">
+            <p className="text-xs text-[#4A5951] dark:text-[#9BB0A3] mt-0.5">
               {activeAddress ? formatSavedAddress(activeAddress) : xt.noAddressesSaved}
             </p>
           </div>
@@ -247,15 +288,15 @@ export function FindNearbyTractors({
         <button
           type="button"
           onClick={onOpenAddressBook}
-          className="px-3.5 py-2 text-xs font-semibold bg-white border border-emerald-700/30 text-emerald-900 rounded-lg hover:bg-emerald-50 whitespace-nowrap shrink-0 cursor-pointer"
+          className="px-3.5 py-2 text-xs font-semibold bg-white dark:bg-[#131D17] border border-emerald-700/30 dark:border-emerald-500/40 text-emerald-900 dark:text-emerald-300 rounded-lg hover:bg-emerald-50 dark:hover:bg-[#1E2E24] whitespace-nowrap shrink-0 cursor-pointer"
         >
           {xt.changeAddressBtn}
         </button>
       </div>
 
       {/* Category, HP, Price, Availability & Sort Controls */}
-      <div className="bg-[#F7F9F7] border border-[#E2E8E4] rounded-xl p-3.5 flex flex-wrap items-center gap-3">
-        <span className="inline-flex items-center gap-1 text-xs font-semibold text-[#4A5951]">
+      <div className="bg-[#F7F9F7] dark:bg-[#101914] border border-[#E2E8E4] dark:border-[#26362C] rounded-xl p-3.5 flex flex-wrap items-center gap-3">
+        <span className="inline-flex items-center gap-1 text-xs font-semibold text-[#4A5951] dark:text-[#9BB0A3]">
           <SlidersHorizontal className="w-3.5 h-3.5" />
           <span>{t.marketplace.filters}</span>
         </span>
@@ -264,7 +305,7 @@ export function FindNearbyTractors({
           aria-label={xt.categoryFilterLabel}
           value={tractorCategory}
           onChange={(e) => setTractorCategory(e.target.value)}
-          className="px-3 py-1.5 bg-white border border-[#E2E8E4] rounded-lg text-xs font-medium text-[#111C16]"
+          className="px-3 py-1.5 bg-white dark:bg-[#131D17] border border-[#E2E8E4] dark:border-[#26362C] rounded-lg text-xs font-medium text-[#111C16] dark:text-[#EDF5EF]"
         >
           <option value="all">{xt.categoryFilterLabel}: {xt.anyLabel}</option>
           {TRACTOR_CATEGORIES.map((c) => (
@@ -278,7 +319,7 @@ export function FindNearbyTractors({
           aria-label={xt.minHpLabel}
           value={minHp}
           onChange={(e) => setMinHp(Number(e.target.value) || 0)}
-          className="px-3 py-1.5 bg-white border border-[#E2E8E4] rounded-lg text-xs font-medium text-[#111C16]"
+          className="px-3 py-1.5 bg-white dark:bg-[#131D17] border border-[#E2E8E4] dark:border-[#26362C] rounded-lg text-xs font-medium text-[#111C16] dark:text-[#EDF5EF]"
         >
           <option value={0}>{xt.minHpLabel}: {xt.anyLabel}</option>
           <option value={20}>20+ {xt.hpUnit}</option>
@@ -294,26 +335,26 @@ export function FindNearbyTractors({
           value={maxPrice}
           onChange={(e) => setMaxPrice(e.target.value)}
           placeholder={xt.maxPriceLabel}
-          className="w-32 px-3 py-1.5 bg-white border border-[#E2E8E4] rounded-lg text-xs font-mono-num"
+          className="w-32 px-3 py-1.5 bg-white dark:bg-[#131D17] border border-[#E2E8E4] dark:border-[#26362C] rounded-lg text-xs font-mono-num text-[#111C16] dark:text-[#EDF5EF] placeholder:text-slate-400 dark:placeholder:text-slate-500"
         />
 
         <select
           aria-label="Sort nearby tractors"
           value={sortBy}
           onChange={(e) => setSortBy(e.target.value as typeof sortBy)}
-          className="px-3 py-1.5 bg-white border border-[#E2E8E4] rounded-lg text-xs font-medium text-[#111C16]"
+          className="px-3 py-1.5 bg-white dark:bg-[#131D17] border border-[#E2E8E4] dark:border-[#26362C] rounded-lg text-xs font-medium text-[#111C16] dark:text-[#EDF5EF]"
         >
           <option value="distance">{xt.nearestToFarmLabel}</option>
           <option value="price_asc">{t.marketplace.priceLowHigh}</option>
           <option value="rating">{t.marketplace.highestRated}</option>
         </select>
 
-        <label className="inline-flex items-center gap-1.5 text-xs font-medium text-[#111C16] cursor-pointer px-1">
+        <label className="inline-flex items-center gap-1.5 text-xs font-medium text-[#111C16] dark:text-[#EDF5EF] cursor-pointer px-1">
           <input
             type="checkbox"
             checked={availableOnly}
             onChange={(e) => setAvailableOnly(e.target.checked)}
-            className="rounded border-slate-300 text-emerald-700"
+            className="rounded border-slate-300 dark:border-[#26362C] text-emerald-700"
           />
           <span>{t.marketplace.availableToday}</span>
         </label>
@@ -321,9 +362,9 @@ export function FindNearbyTractors({
 
       {/* Results Cards Grid (No List/Map toggle) */}
       {tractorListings.length === 0 ? (
-        <div className="bg-[#F7F9F7] border border-[#E2E8E4] rounded-xl p-8 text-center space-y-2">
-          <p className="text-sm font-semibold text-[#111C16]">{xt.noTractorsFound}</p>
-          <p className="text-xs text-[#4A5951]">{xt.noTractorsHint}</p>
+        <div className="bg-[#F7F9F7] dark:bg-[#101914] border border-[#E2E8E4] dark:border-[#26362C] rounded-xl p-8 text-center space-y-2">
+          <p className="text-sm font-semibold text-[#111C16] dark:text-[#EDF5EF]">{xt.noTractorsFound}</p>
+          <p className="text-xs text-[#4A5951] dark:text-[#9BB0A3]">{xt.noTractorsHint}</p>
           <button
             type="button"
             onClick={() => {
@@ -345,10 +386,10 @@ export function FindNearbyTractors({
             return (
               <article
                 key={svc.id}
-                className="bg-[#F7F9F7] border border-[#E2E8E4] rounded-xl overflow-hidden flex flex-col justify-between"
+                className="bg-[#F7F9F7] dark:bg-[#101914] border border-[#E2E8E4] dark:border-[#26362C] rounded-xl overflow-hidden flex flex-col justify-between"
               >
                 <div className="cursor-pointer" onClick={() => onSelectTractor(svc)}>
-                  <div className="aspect-[16/10] bg-slate-100 relative">
+                  <div className="aspect-[16/10] bg-slate-100 dark:bg-[#16221B] relative">
                     <ServiceImage
                       imageKey={svc.imageKey}
                       photoUrls={svc.photoUrls}
@@ -356,8 +397,8 @@ export function FindNearbyTractors({
                       categoryName={svc.categoryName}
                       categoryId={svc.categoryId}
                     />
-                    <div className="absolute top-2.5 left-2.5 px-2.5 py-1 bg-white/95 border border-[#E2E8E4] rounded-md text-[11px] font-bold font-mono-num text-[#111C16] flex items-center gap-1">
-                      <MapPin className="w-3 h-3 text-emerald-700" />
+                    <div className="absolute top-2.5 left-2.5 px-2.5 py-1 bg-white/95 dark:bg-[#131D17]/95 border border-[#E2E8E4] dark:border-[#26362C] rounded-md text-[11px] font-bold font-mono-num text-[#111C16] dark:text-[#EDF5EF] flex items-center gap-1">
+                      <MapPin className="w-3 h-3 text-emerald-700 dark:text-emerald-400" />
                       <span>{svc.distanceKm} km</span>
                     </div>
                     {svc.horsepower ? (
@@ -367,26 +408,26 @@ export function FindNearbyTractors({
                     ) : null}
                   </div>
 
-                  <div className="p-4 space-y-2 bg-white">
+                  <div className="p-4 space-y-2 bg-white dark:bg-[#131D17]">
                     <div className="flex items-start justify-between gap-2">
                       <div>
-                        <div className="text-[11px] font-semibold text-emerald-800">
+                        <div className="text-[11px] font-semibold text-emerald-800 dark:text-emerald-300">
                           {[svc.brand, svc.tractorCategory].filter(Boolean).join(' · ') || svc.subcategory}
                         </div>
-                        <h3 className="text-base font-bold text-[#111C16] leading-snug mt-0.5">
+                        <h3 className="text-base font-bold text-[#111C16] dark:text-[#EDF5EF] leading-snug mt-0.5">
                           {svc.title}
                         </h3>
                       </div>
 
                       {svc.reviewCount > 0 ? (
-                        <div className="flex items-center gap-1 text-xs font-mono-num text-[#111C16] shrink-0">
+                        <div className="flex items-center gap-1 text-xs font-mono-num text-[#111C16] dark:text-[#EDF5EF] shrink-0">
                           <Star className="w-3.5 h-3.5 fill-amber-500 text-amber-500" />
                           <span>{svc.ratingAvg}</span>
                         </div>
                       ) : (
                         <span
                           className={`text-[11px] font-semibold shrink-0 ${
-                            svc.isAvailable ? 'text-emerald-700' : 'text-amber-700'
+                            svc.isAvailable ? 'text-emerald-700 dark:text-emerald-400' : 'text-amber-700 dark:text-amber-400'
                           }`}
                         >
                           {svc.isAvailable ? t.marketplace.available : t.marketplace.busy}
@@ -394,20 +435,20 @@ export function FindNearbyTractors({
                       )}
                     </div>
 
-                    <div className="text-xs text-[#4A5951] flex items-center gap-1.5">
-                      <span className="font-medium text-[#111C16]">{svc.providerName}</span>
-                      {svc.providerVerified && <CheckCircle2 className="w-3.5 h-3.5 text-emerald-700" />}
+                    <div className="text-xs text-[#4A5951] dark:text-[#9BB0A3] flex items-center gap-1.5">
+                      <span className="font-medium text-[#111C16] dark:text-[#EDF5EF]">{svc.providerName}</span>
+                      {svc.providerVerified && <CheckCircle2 className="w-3.5 h-3.5 text-emerald-700 dark:text-emerald-400" />}
                       <span>· {svc.location}, {svc.district}</span>
                     </div>
 
                     {svc.equipmentDetails && (
-                      <p className="text-xs text-[#4A5951] line-clamp-2">{svc.equipmentDetails}</p>
+                      <p className="text-xs text-[#4A5951] dark:text-[#9BB0A3] line-clamp-2">{svc.equipmentDetails}</p>
                     )}
 
                     {svc.unitRates.length > 0 && (
-                      <div className="flex flex-wrap gap-2 pt-1 text-[11px] font-mono-num text-[#4A5951]">
+                      <div className="flex flex-wrap gap-2 pt-1 text-[11px] font-mono-num text-[#4A5951] dark:text-[#9BB0A3]">
                         {svc.unitRates.map((r) => (
-                          <span key={r.unit} className="px-2 py-0.5 bg-[#F7F9F7] border border-[#E2E8E4] rounded">
+                          <span key={r.unit} className="px-2 py-0.5 bg-[#F7F9F7] dark:bg-[#101914] border border-[#E2E8E4] dark:border-[#26362C] rounded">
                             ₹{r.price.toLocaleString('en-IN')}/{t.priceUnits[r.unit as keyof typeof t.priceUnits] ?? r.unit}
                           </span>
                         ))}
@@ -416,10 +457,10 @@ export function FindNearbyTractors({
                   </div>
                 </div>
 
-                <div className="px-4 py-3 bg-white border-t border-[#E2E8E4] flex items-center justify-between gap-2">
-                  <div className="font-mono-num text-base font-bold text-[#111C16]">
+                <div className="px-4 py-3 bg-white dark:bg-[#131D17] border-t border-[#E2E8E4] dark:border-[#26362C] flex items-center justify-between gap-2">
+                  <div className="font-mono-num text-base font-bold text-[#111C16] dark:text-[#EDF5EF]">
                     ₹{svc.price.toLocaleString('en-IN')}
-                    <span className="text-xs font-normal text-[#4A5951]"> / {unitLabel}</span>
+                    <span className="text-xs font-normal text-[#4A5951] dark:text-[#9BB0A3]"> / {unitLabel}</span>
                   </div>
 
                   <div className="flex items-center gap-2 shrink-0">
@@ -428,8 +469,8 @@ export function FindNearbyTractors({
                       onClick={() => onToggleCompare(svc.id)}
                       className={`px-2.5 py-2 text-xs font-medium rounded-lg border cursor-pointer ${
                         isCompared
-                          ? 'bg-emerald-50 border-emerald-700 text-emerald-900'
-                          : 'bg-white border-[#E2E8E4] text-[#4A5951]'
+                          ? 'bg-emerald-50 dark:bg-emerald-950/60 border-emerald-700 dark:border-emerald-500 text-emerald-900 dark:text-emerald-200'
+                          : 'bg-white dark:bg-[#101914] border-[#E2E8E4] dark:border-[#26362C] text-[#4A5951] dark:text-[#9BB0A3]'
                       }`}
                     >
                       {isCompared ? t.marketplace.selected : t.marketplace.compare}

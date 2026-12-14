@@ -1,7 +1,7 @@
 import { useRef, useState } from 'react';
 import type { User } from 'firebase/auth';
 import { Globe, KeyRound, LogOut, Phone, Tractor, Users } from 'lucide-react';
-import { LOCATION_HUBS } from '../data/catalog';
+import { LOCATION_HUBS, isKarnatakaDistrict, normalizeKarnatakaDistrict } from '../data/catalog';
 import { EXTRA_TRANSLATIONS } from '../data/extraTranslations';
 import { LANGUAGE_LABELS, TranslationBundle } from '../data/i18n';
 import {
@@ -14,13 +14,15 @@ import {
 } from '../types/marketplace';
 import type { AddressDraftInput } from './AddressBookModal';
 import { AgriConnectLogo } from './AgriConnectLogo';
+import { SiteBackground } from './SiteBackground';
+import { ThemeToggleButton } from './ThemeToggleButton';
 import {
   FARMER_LABEL_PRESETS,
   FarmAddressFields,
   PROVIDER_LABEL_PRESETS,
   combineLandAreaNote,
 } from './FarmAddressFields';
-import { detectDeviceLocation } from '../utils/geolocation';
+import { LiveGpsErrorReason, detectLiveFarmGps, reverseGeocodeCoords } from '../utils/geolocation';
 
 export type OnboardingRoleSelection = 'farmer' | 'provider';
 
@@ -112,6 +114,7 @@ export function LoginGateView({
   const [surveyOrHouseNo, setSurveyOrHouseNo] = useState('');
   const [village, setVillage] = useState('');
   const [taluk, setTaluk] = useState('');
+  const [stateName, setStateName] = useState('Karnataka');
   const [district, setDistrict] = useState(LOCATION_HUBS[0].district);
   const [pincode, setPincode] = useState('');
   const [landmark, setLandmark] = useState('');
@@ -119,7 +122,10 @@ export function LoginGateView({
   const [landCropAccess, setLandCropAccess] = useState('');
   const [gpsCoords, setGpsCoords] = useState<{ lat: number; lng: number } | null>(null);
   const [gpsLoading, setGpsLoading] = useState(false);
+  const [resolvingAddress, setResolvingAddress] = useState(false);
+  const [gpsConfirmed, setGpsConfirmed] = useState(false);
   const [gpsMsg, setGpsMsg] = useState<string | null>(null);
+  const [gpsError, setGpsError] = useState<string | null>(null);
 
   const [signingInGoogle, setSigningInGoogle] = useState(false);
   const [verifyingOtp, setVerifyingOtp] = useState(false);
@@ -220,30 +226,82 @@ export function LoginGateView({
     }
   };
 
+  const getGpsErrorMessage = (reason?: LiveGpsErrorReason) => {
+    switch (reason) {
+      case 'denied':
+        return xt.gpsErrorDenied;
+      case 'timeout':
+        return xt.gpsErrorTimeout;
+      case 'insecure_context':
+        return xt.gpsErrorInsecure;
+      case 'unsupported':
+        return xt.gpsErrorUnsupported;
+      default:
+        return xt.gpsErrorUnavailable;
+    }
+  };
+
+  const applyReverseGeocode = async (coords: { lat: number; lng: number }) => {
+    setResolvingAddress(true);
+    setGpsError(null);
+    try {
+      const resolved = await reverseGeocodeCoords(coords.lat, coords.lng);
+      const nextState = resolved.state || 'Karnataka';
+      setStateName(nextState);
+      if (nextState === 'Karnataka') {
+        const normDist = normalizeKarnatakaDistrict(resolved.district);
+        if (isKarnatakaDistrict(normDist)) setDistrict(normDist);
+      } else if (resolved.district) {
+        setDistrict(resolved.district);
+      }
+      if (resolved.village) setVillage(resolved.village);
+      if (resolved.taluk) setTaluk(resolved.taluk);
+      if (resolved.pincode) setPincode(resolved.pincode);
+      if (resolved.landmark) setLandmark(resolved.landmark);
+
+      setGpsMsg(
+        `${xt.gpsAttachedMsg}: ${coords.lat.toFixed(5)}, ${coords.lng.toFixed(5)}${
+          resolved.village || resolved.district
+            ? ` (${[resolved.village, resolved.district].filter(Boolean).join(', ')})`
+            : ''
+        }`,
+      );
+    } catch {
+      setGpsError(xt.reverseGeocodeError);
+      setGpsMsg(`${xt.gpsAttachedMsg}: ${coords.lat.toFixed(5)}, ${coords.lng.toFixed(5)}`);
+    } finally {
+      setResolvingAddress(false);
+    }
+  };
+
   const handleAttachGps = async () => {
     setGpsLoading(true);
-    setGpsMsg(xt.gpsDetecting);
-    const matchedHub =
-      LOCATION_HUBS.find((h) => h.district.toLowerCase() === district.toLowerCase()) ??
-      LOCATION_HUBS[0];
-    const result = await detectDeviceLocation({ lat: matchedHub.lat, lng: matchedHub.lng });
+    setGpsError(null);
+    setGpsConfirmed(false);
+    setGpsMsg(xt.gpsDetectingAddress);
+
+    const live = await detectLiveFarmGps();
     setGpsLoading(false);
-    if (result.coords) {
-      setGpsCoords(result.coords);
-      if (result.source === 'gps') {
-        setGpsMsg(
-          `${xt.gpsAttachedMsg}: ${result.coords.lat.toFixed(4)}, ${result.coords.lng.toFixed(4)}`,
-        );
-      } else if (result.source === 'network') {
-        setGpsMsg(
-          `${xt.gpsApproximateMsg}${result.cityHint ? ` (${result.cityHint})` : ''}: ${result.coords.lat.toFixed(4)}, ${result.coords.lng.toFixed(4)}`,
-        );
-      } else {
-        setGpsMsg(xt.gpsHubFallbackMsg);
-      }
-    } else {
-      setGpsMsg(xt.gpsDeniedHint);
+    if (!live.coords) {
+      setGpsMsg(null);
+      setGpsError(getGpsErrorMessage(live.errorReason));
+      return;
     }
+    setGpsCoords(live.coords);
+    await applyReverseGeocode(live.coords);
+  };
+
+  const handleMapCoordsChange = async (coords: { lat: number; lng: number }) => {
+    setGpsCoords(coords);
+    setGpsConfirmed(false);
+    await applyReverseGeocode(coords);
+  };
+
+  const handleConfirmMapLocation = () => {
+    if (!gpsCoords) return;
+    setGpsConfirmed(true);
+    setGpsError(null);
+    setGpsMsg(`${xt.locationConfirmedBadge}: ${gpsCoords.lat.toFixed(5)}, ${gpsCoords.lng.toFixed(5)}`);
   };
 
   const handleEnterDashboard = async (e: React.FormEvent) => {
@@ -261,6 +319,10 @@ export function LoginGateView({
       setError(`Please enter ${xt.providerNameLabel} or ${t.login.businessLabel}.`);
       return;
     }
+    if (district.trim().length < 2) {
+      setError(`Please select ${xt.districtLabel}.`);
+      return;
+    }
     if (village.trim().length < 2) {
       setError(`Please enter ${xt.villageLabel}.`);
       return;
@@ -273,6 +335,7 @@ export function LoginGateView({
       const hub =
         LOCATION_HUBS.find((h) => h.district.toLowerCase() === district.toLowerCase()) ??
         LOCATION_HUBS[0];
+      const chosenDistrict = district.trim() || hub.district;
 
       const cleanFarmerName = farmerName.trim() || (user?.displayName ?? 'Farmer');
       const cleanProviderName = providerName.trim() || businessName.trim();
@@ -284,7 +347,7 @@ export function LoginGateView({
         surveyOrHouseNo: surveyOrHouseNo.trim(),
         village: village.trim(),
         taluk: taluk.trim(),
-        district: hub.district,
+        district: chosenDistrict,
         pincode: pincode.trim(),
         landmark: landmark.trim(),
         landAreaNote: isFarmer ? combineLandAreaNote(landAcres, landCropAccess) : '',
@@ -301,8 +364,8 @@ export function LoginGateView({
         allowedRoles: [roleChoice],
         farmerDisplayName: isFarmer ? cleanFarmerName : '',
         providerDisplayName: isProvider ? cleanProviderName : '',
-        location: `${village.trim()} (${hub.name})`.slice(0, BLUEPRINT_LIMITS.LOCATION_MAX),
-        district: hub.district,
+        location: `${village.trim()} (${chosenDistrict})`.slice(0, BLUEPRINT_LIMITS.LOCATION_MAX),
+        district: chosenDistrict,
         preferredLanguage: language,
         businessName: isProvider ? businessName.trim() || cleanProviderName : '',
         verificationStatus: 'none',
@@ -331,15 +394,15 @@ export function LoginGateView({
         onClick={() => handleSelectRole('farmer')}
         className={`border rounded-xl p-4 text-left transition-colors cursor-pointer space-y-1.5 ${
           roleChoice === 'farmer'
-            ? 'border-emerald-700 bg-emerald-50/70 ring-1 ring-emerald-700'
-            : 'border-[#E2E8E4] bg-[#F7F9F7] hover:bg-white'
+            ? 'border-emerald-700 dark:border-emerald-500 bg-emerald-50/70 dark:bg-emerald-950/40 ring-1 ring-emerald-700 dark:ring-emerald-500'
+            : 'border-[#E2E8E4] dark:border-[#26362C] bg-[#F7F9F7] dark:bg-[#101914] hover:bg-white dark:hover:bg-[#16221B]'
         }`}
       >
-        <div className="flex items-center gap-2 text-sm font-bold text-[#111C16]">
-          <Tractor className="w-4 h-4 text-emerald-700 shrink-0" />
+        <div className="flex items-center gap-2 text-sm font-bold text-[#111C16] dark:text-[#EDF5EF]">
+          <Tractor className="w-4 h-4 text-emerald-700 dark:text-emerald-400 shrink-0" />
           <span>{t.login.farmerTitle}</span>
         </div>
-        <p className="text-xs text-[#4A5951] leading-snug">{t.login.farmerDesc}</p>
+        <p className="text-xs text-[#4A5951] dark:text-[#9BB0A3] leading-snug">{t.login.farmerDesc}</p>
       </button>
 
       <button
@@ -348,71 +411,76 @@ export function LoginGateView({
         onClick={() => handleSelectRole('provider')}
         className={`border rounded-xl p-4 text-left transition-colors cursor-pointer space-y-1.5 ${
           roleChoice === 'provider'
-            ? 'border-emerald-700 bg-emerald-50/70 ring-1 ring-emerald-700'
-            : 'border-[#E2E8E4] bg-[#F7F9F7] hover:bg-white'
+            ? 'border-emerald-700 dark:border-emerald-500 bg-emerald-50/70 dark:bg-emerald-950/40 ring-1 ring-emerald-700 dark:ring-emerald-500'
+            : 'border-[#E2E8E4] dark:border-[#26362C] bg-[#F7F9F7] dark:bg-[#101914] hover:bg-white dark:hover:bg-[#16221B]'
         }`}
       >
-        <div className="flex items-center gap-2 text-sm font-bold text-[#111C16]">
-          <Users className="w-4 h-4 text-emerald-700 shrink-0" />
+        <div className="flex items-center gap-2 text-sm font-bold text-[#111C16] dark:text-[#EDF5EF]">
+          <Users className="w-4 h-4 text-emerald-700 dark:text-emerald-400 shrink-0" />
           <span>{t.login.providerTitle}</span>
         </div>
-        <p className="text-xs text-[#4A5951] leading-snug">{t.login.providerDesc}</p>
+        <p className="text-xs text-[#4A5951] dark:text-[#9BB0A3] leading-snug">{t.login.providerDesc}</p>
       </button>
     </div>
   );
 
   return (
-    <div className="min-h-screen bg-[#F7F9F7] text-[#111C16] flex flex-col">
+    <div className="relative min-h-screen text-[#111C16] dark:text-[#EDF5EF] flex flex-col">
+      <SiteBackground />
       {/* Clean 1-row Header */}
-      <header className="bg-white border-b border-[#E2E8E4]">
-        <div className="max-w-[1280px] mx-auto px-4 sm:px-6 h-16 flex items-center justify-between gap-6">
+      <header className="relative z-10 bg-white/90 dark:bg-[#111A15]/95 backdrop-blur border-b border-[#E2E8E4] dark:border-[#26362C]">
+        <div className="max-w-[1280px] mx-auto px-4 sm:px-6 h-16 flex items-center justify-between gap-3 sm:gap-6">
           <AgriConnectLogo />
 
-          <label className="flex items-center gap-2 bg-[#F7F9F7] border border-[#E2E8E4] rounded-lg px-3 py-2 text-sm min-h-[42px]">
-            <Globe className="w-4 h-4 text-emerald-700 shrink-0" />
-            <select
-              aria-label="Select language"
-              value={language}
-              onChange={(e) => onChangeLanguage(e.target.value as PreferredLanguage)}
-              className="bg-transparent text-[#111C16] font-medium focus:outline-none cursor-pointer"
-            >
-              {(Object.keys(LANGUAGE_LABELS) as PreferredLanguage[]).map((langKey) => (
-                <option key={langKey} value={langKey}>
-                  {LANGUAGE_LABELS[langKey]}
-                </option>
-              ))}
-            </select>
-          </label>
+          <div className="flex items-center gap-2 sm:gap-2.5">
+            <ThemeToggleButton language={language} />
+
+            <label className="flex items-center gap-2 bg-[#F7F9F7] dark:bg-[#16221B] border border-[#E2E8E4] dark:border-[#26362C] rounded-lg px-2.5 sm:px-3 py-2 text-sm min-h-[40px]">
+              <Globe className="w-4 h-4 text-emerald-700 dark:text-emerald-400 shrink-0" />
+              <select
+                aria-label="Select language"
+                value={language}
+                onChange={(e) => onChangeLanguage(e.target.value as PreferredLanguage)}
+                className="bg-transparent text-[#111C16] dark:text-[#EDF5EF] font-medium focus:outline-none cursor-pointer text-xs sm:text-sm"
+              >
+                {(Object.keys(LANGUAGE_LABELS) as PreferredLanguage[]).map((langKey) => (
+                  <option key={langKey} value={langKey}>
+                    {LANGUAGE_LABELS[langKey]}
+                  </option>
+                ))}
+              </select>
+            </label>
+          </div>
         </div>
       </header>
 
-      <main className="flex-1 flex items-center py-8 sm:py-12">
+      <main className="relative z-10 flex-1 flex items-center py-8 sm:py-12">
         <div className="max-w-[1160px] w-full mx-auto px-4 sm:px-6">
           <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-stretch">
             {/* Left Card: Separate Farmer or Service Provider Login + Address Onboarding */}
-            <div className="lg:col-span-7 bg-white border border-[#E2E8E4] rounded-xl p-6 sm:p-10 flex flex-col justify-between space-y-6">
+            <div className="lg:col-span-7 bg-white/95 dark:bg-[#131D17]/95 backdrop-blur-sm border border-[#E2E8E4] dark:border-[#26362C] rounded-xl p-6 sm:p-10 flex flex-col justify-between space-y-6 shadow-sm">
               {activeStep === 'phone' && (
                 <>
                   <div className="space-y-3">
-                    <p className="text-xs font-semibold text-emerald-800 tracking-wide">
+                    <p className="text-xs font-semibold text-emerald-800 dark:text-emerald-400 tracking-wide">
                       {t.login.kicker}
                     </p>
-                    <h1 className="text-2xl sm:text-4xl font-bold text-[#111C16] leading-tight text-balance">
+                    <h1 className="text-2xl sm:text-4xl font-bold text-[#111C16] dark:text-[#EDF5EF] leading-tight text-balance">
                       {t.login.headline}
                     </h1>
-                    <p className="text-sm sm:text-base text-[#4A5951] leading-relaxed max-w-xl">
+                    <p className="text-sm sm:text-base text-[#4A5951] dark:text-[#9BB0A3] leading-relaxed max-w-xl">
                       {t.login.subtitle}
                     </p>
                   </div>
 
                   {error && (
-                    <div role="alert" className="p-3 bg-red-50 border border-red-200 rounded-lg text-xs text-red-800">
+                    <div role="alert" className="p-3 bg-red-50 dark:bg-red-950/40 border border-red-200 dark:border-red-800/60 rounded-lg text-xs text-red-800 dark:text-red-200">
                       {error}
                     </div>
                   )}
 
                   <div className="space-y-2">
-                    <label className="block text-xs font-medium text-[#111C16]">
+                    <label className="block text-xs font-medium text-[#111C16] dark:text-[#EDF5EF]">
                       {t.login.loginRolePrompt}
                     </label>
                     {renderRoleCards()}
@@ -420,12 +488,12 @@ export function LoginGateView({
 
                   <form onSubmit={handleSendOtp} className="space-y-4">
                     <div>
-                      <label className="block text-xs font-medium text-[#111C16] mb-1.5">
+                      <label className="block text-xs font-medium text-[#111C16] dark:text-[#EDF5EF] mb-1.5">
                         {t.login.phoneLabel}
                       </label>
                       <div className="flex items-stretch gap-2">
-                        <span className="inline-flex items-center gap-1.5 px-3.5 bg-[#F7F9F7] border border-[#E2E8E4] rounded-lg text-sm font-mono-num font-semibold text-[#111C16] shrink-0">
-                          <Phone className="w-3.5 h-3.5 text-emerald-700" />
+                        <span className="inline-flex items-center gap-1.5 px-3.5 bg-[#F7F9F7] dark:bg-[#101914] border border-[#E2E8E4] dark:border-[#26362C] rounded-lg text-sm font-mono-num font-semibold text-[#111C16] dark:text-[#EDF5EF] shrink-0">
+                          <Phone className="w-3.5 h-3.5 text-emerald-700 dark:text-emerald-400" />
                           <span>+91</span>
                         </span>
                         <input
@@ -440,7 +508,7 @@ export function LoginGateView({
                             setError(null);
                           }}
                           placeholder={t.login.phoneInputPlaceholder}
-                          className="flex-1 px-3.5 py-3 border border-[#E2E8E4] rounded-lg text-base font-mono-num focus:outline-none focus:ring-2 focus:ring-emerald-700/20 focus:border-emerald-700"
+                          className="flex-1 px-3.5 py-3 bg-white dark:bg-[#16221B] border border-[#E2E8E4] dark:border-[#26362C] text-[#111C16] dark:text-[#EDF5EF] rounded-lg text-base font-mono-num focus:outline-none focus:ring-2 focus:ring-emerald-700/20 focus:border-emerald-700 dark:focus:border-emerald-500"
                         />
                       </div>
                     </div>
@@ -456,16 +524,16 @@ export function LoginGateView({
 
                   {!user && (
                     <div className="space-y-3 pt-1">
-                      <div className="flex items-center gap-3 text-xs text-[#4A5951]">
-                        <span className="h-px flex-1 bg-[#E2E8E4]" />
+                      <div className="flex items-center gap-3 text-xs text-[#4A5951] dark:text-[#9BB0A3]">
+                        <span className="h-px flex-1 bg-[#E2E8E4] dark:bg-[#26362C]" />
                         <span>{t.login.orDivider}</span>
-                        <span className="h-px flex-1 bg-[#E2E8E4]" />
+                        <span className="h-px flex-1 bg-[#E2E8E4] dark:bg-[#26362C]" />
                       </div>
                       <button
                         type="button"
                         disabled={signingInGoogle || verifyingOtp || Boolean(busyDemoRole)}
                         onClick={handleGoogleLogin}
-                        className="w-full py-2.5 px-4 border border-[#E2E8E4] bg-white text-[#111C16] text-sm font-medium rounded-lg hover:bg-slate-50 disabled:opacity-50 transition-colors cursor-pointer"
+                        className="w-full py-2.5 px-4 border border-[#E2E8E4] dark:border-[#26362C] bg-white dark:bg-[#16221B] text-[#111C16] dark:text-[#EDF5EF] text-sm font-medium rounded-lg hover:bg-slate-50 dark:hover:bg-[#1E2E24] disabled:opacity-50 transition-colors cursor-pointer"
                       >
                         {signingInGoogle ? t.login.signingIn : t.login.signInButton}
                       </button>
@@ -473,10 +541,10 @@ export function LoginGateView({
                   )}
 
                   {onDemoQuickLogin && (
-                    <div className="bg-[#F7F9F7] border border-[#E2E8E4] rounded-xl p-4 space-y-2.5">
+                    <div className="bg-[#F7F9F7] dark:bg-[#101914] border border-[#E2E8E4] dark:border-[#26362C] rounded-xl p-4 space-y-2.5">
                       <div>
-                        <p className="text-xs font-bold text-[#111C16]">{xt.quickDemoTitle}</p>
-                        <p className="text-[11px] text-[#4A5951] mt-0.5 leading-snug">
+                        <p className="text-xs font-bold text-[#111C16] dark:text-[#EDF5EF]">{xt.quickDemoTitle}</p>
+                        <p className="text-[11px] text-[#4A5951] dark:text-[#9BB0A3] mt-0.5 leading-snug">
                           {xt.quickDemoHint}
                         </p>
                       </div>
@@ -485,15 +553,15 @@ export function LoginGateView({
                           type="button"
                           disabled={signingInGoogle || verifyingOtp || Boolean(busyDemoRole)}
                           onClick={() => void handleDemoQuickLogin('farmer')}
-                          className="flex flex-col items-start px-3.5 py-2.5 bg-white border border-emerald-700/30 rounded-lg hover:bg-emerald-50 disabled:opacity-50 transition-colors text-left cursor-pointer"
+                          className="flex flex-col items-start px-3.5 py-2.5 bg-white dark:bg-[#16221B] border border-emerald-700/30 dark:border-emerald-600/40 rounded-lg hover:bg-emerald-50 dark:hover:bg-[#1E2E24] disabled:opacity-50 transition-colors text-left cursor-pointer"
                         >
-                          <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-emerald-900">
-                            <Tractor className="w-3.5 h-3.5 text-emerald-700 shrink-0" />
+                          <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-emerald-900 dark:text-emerald-300">
+                            <Tractor className="w-3.5 h-3.5 text-emerald-700 dark:text-emerald-400 shrink-0" />
                             <span>
                               {busyDemoRole === 'farmer' ? xt.loadingDemoData : xt.demoFarmerBtn}
                             </span>
                           </span>
-                          <span className="text-[11px] font-mono-num text-[#4A5951] mt-0.5">
+                          <span className="text-[11px] font-mono-num text-[#4A5951] dark:text-[#9BB0A3] mt-0.5">
                             +91 98450 11111
                           </span>
                         </button>
@@ -502,17 +570,17 @@ export function LoginGateView({
                           type="button"
                           disabled={signingInGoogle || verifyingOtp || Boolean(busyDemoRole)}
                           onClick={() => void handleDemoQuickLogin('provider')}
-                          className="flex flex-col items-start px-3.5 py-2.5 bg-white border border-[#111C16]/25 rounded-lg hover:bg-emerald-50 disabled:opacity-50 transition-colors text-left cursor-pointer"
+                          className="flex flex-col items-start px-3.5 py-2.5 bg-white dark:bg-[#16221B] border border-[#111C16]/25 dark:border-[#26362C] rounded-lg hover:bg-emerald-50 dark:hover:bg-[#1E2E24] disabled:opacity-50 transition-colors text-left cursor-pointer"
                         >
-                          <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#111C16]">
-                            <Users className="w-3.5 h-3.5 text-emerald-700 shrink-0" />
+                          <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#111C16] dark:text-[#EDF5EF]">
+                            <Users className="w-3.5 h-3.5 text-emerald-700 dark:text-emerald-400 shrink-0" />
                             <span>
                               {busyDemoRole === 'provider'
                                 ? xt.loadingDemoData
                                 : xt.demoProviderBtn}
                             </span>
                           </span>
-                          <span className="text-[11px] font-mono-num text-[#4A5951] mt-0.5">
+                          <span className="text-[11px] font-mono-num text-[#4A5951] dark:text-[#9BB0A3] mt-0.5">
                             +91 98450 22222
                           </span>
                         </button>
@@ -524,13 +592,13 @@ export function LoginGateView({
 
               {activeStep === 'otp' && (
                 <form onSubmit={handleVerifyOtp} className="space-y-5">
-                  <div className="flex flex-wrap items-start justify-between gap-4 pb-4 border-b border-[#E2E8E4]">
+                  <div className="flex flex-wrap items-start justify-between gap-4 pb-4 border-b border-[#E2E8E4] dark:border-[#26362C]">
                     <div>
-                      <p className="text-xs font-semibold text-emerald-800 font-mono-num">
+                      <p className="text-xs font-semibold text-emerald-800 dark:text-emerald-400 font-mono-num">
                         {roleChoice === 'provider' ? t.login.providerTitle : t.login.farmerTitle} ·{' '}
                         {formattedPhone}
                       </p>
-                      <h1 className="text-2xl font-bold text-[#111C16] mt-1">{t.login.otpLabel}</h1>
+                      <h1 className="text-2xl font-bold text-[#111C16] dark:text-[#EDF5EF] mt-1">{t.login.otpLabel}</h1>
                     </div>
                     <button
                       type="button"
@@ -539,17 +607,17 @@ export function LoginGateView({
                         setStep('phone');
                         setError(null);
                       }}
-                      className="px-3 py-1.5 text-xs font-medium border border-[#E2E8E4] text-[#4A5951] rounded-lg hover:text-[#111C16] shrink-0 cursor-pointer"
+                      className="px-3 py-1.5 text-xs font-medium border border-[#E2E8E4] dark:border-[#26362C] text-[#4A5951] dark:text-[#9BB0A3] rounded-lg hover:text-[#111C16] dark:hover:text-[#EDF5EF] shrink-0 cursor-pointer"
                     >
                       {t.login.changePhone}
                     </button>
                   </div>
 
                   {/* Test OTP helper box */}
-                  <div className="p-4 bg-emerald-50 border border-emerald-700/25 rounded-xl flex flex-wrap items-center justify-between gap-3">
+                  <div className="p-4 bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-700/25 dark:border-emerald-600/30 rounded-xl flex flex-wrap items-center justify-between gap-3">
                     <div className="flex items-center gap-2.5">
-                      <KeyRound className="w-4 h-4 text-emerald-800 shrink-0" />
-                      <div className="text-sm text-emerald-950">
+                      <KeyRound className="w-4 h-4 text-emerald-800 dark:text-emerald-400 shrink-0" />
+                      <div className="text-sm text-emerald-950 dark:text-emerald-100">
                         <span>{t.login.otpSentHint}: </span>
                         <strong className="font-mono-num text-base tracking-wider">{generatedOtp}</strong>
                       </div>
@@ -558,20 +626,20 @@ export function LoginGateView({
                       type="button"
                       disabled={verifyingOtp}
                       onClick={() => setOtpInput(generatedOtp)}
-                      className="px-3 py-1.5 text-xs font-semibold bg-white border border-emerald-700/30 text-emerald-900 rounded-lg hover:bg-emerald-100 cursor-pointer"
+                      className="px-3 py-1.5 text-xs font-semibold bg-white dark:bg-[#16221B] border border-emerald-700/30 dark:border-emerald-600/40 text-emerald-900 dark:text-emerald-200 rounded-lg hover:bg-emerald-100 dark:hover:bg-[#1E2E24] cursor-pointer"
                     >
                       {t.login.autoFillOtp}
                     </button>
                   </div>
 
                   {error && (
-                    <div role="alert" className="p-3 bg-red-50 border border-red-200 rounded-lg text-xs text-red-800">
+                    <div role="alert" className="p-3 bg-red-50 dark:bg-red-950/40 border border-red-200 dark:border-red-800/60 rounded-lg text-xs text-red-800 dark:text-red-200">
                       {error}
                     </div>
                   )}
 
                   <div>
-                    <label className="block text-xs font-medium text-[#111C16] mb-1.5">
+                    <label className="block text-xs font-medium text-[#111C16] dark:text-[#EDF5EF] mb-1.5">
                       {t.login.otpLabel}
                     </label>
                     <input
@@ -582,7 +650,7 @@ export function LoginGateView({
                       value={otpInput}
                       onChange={(e) => setOtpInput(e.target.value.replace(/\D/g, ''))}
                       placeholder="• • • • • •"
-                      className="w-full px-4 py-3 border border-[#E2E8E4] rounded-lg text-xl text-center font-mono-num tracking-[0.4em] focus:outline-none focus:ring-2 focus:ring-emerald-700/20 focus:border-emerald-700"
+                      className="w-full px-4 py-3 bg-white dark:bg-[#16221B] border border-[#E2E8E4] dark:border-[#26362C] text-[#111C16] dark:text-[#EDF5EF] rounded-lg text-xl text-center font-mono-num tracking-[0.4em] focus:outline-none focus:ring-2 focus:ring-emerald-700/20 focus:border-emerald-700 dark:focus:border-emerald-500"
                     />
                   </div>
 
@@ -595,13 +663,13 @@ export function LoginGateView({
                       {verifyingOtp ? t.login.signingIn : t.login.verifyOtpButton}
                     </button>
 
-                    <div className="flex items-center justify-between text-xs text-[#4A5951]">
+                    <div className="flex items-center justify-between text-xs text-[#4A5951] dark:text-[#9BB0A3]">
                       <span>{t.login.secureHint}</span>
                       <button
                         type="button"
                         disabled={verifyingOtp}
                         onClick={handleResendOtp}
-                        className="font-semibold text-emerald-800 hover:underline cursor-pointer shrink-0"
+                        className="font-semibold text-emerald-800 dark:text-emerald-400 hover:underline cursor-pointer shrink-0"
                       >
                         {t.login.resendOtp}
                       </button>
@@ -612,15 +680,15 @@ export function LoginGateView({
 
               {activeStep === 'role_setup' && (
                 <form onSubmit={handleEnterDashboard} className="space-y-4">
-                  <div className="flex items-start justify-between gap-4 pb-3 border-b border-[#E2E8E4]">
+                  <div className="flex items-start justify-between gap-4 pb-3 border-b border-[#E2E8E4] dark:border-[#26362C]">
                     <div>
-                      <p className="text-xs font-semibold text-emerald-800 font-mono-num">
+                      <p className="text-xs font-semibold text-emerald-800 dark:text-emerald-400 font-mono-num">
                         {formattedPhone || user?.email || t.login.kicker}
                       </p>
-                      <h1 className="text-xl sm:text-2xl font-bold text-[#111C16] mt-1">
+                      <h1 className="text-xl sm:text-2xl font-bold text-[#111C16] dark:text-[#EDF5EF] mt-1">
                         {t.login.chooseRoleTitle}
                       </h1>
-                      <p className="text-xs text-[#4A5951] mt-1">{t.login.chooseRoleSubtitle}</p>
+                      <p className="text-xs text-[#4A5951] dark:text-[#9BB0A3] mt-1">{t.login.chooseRoleSubtitle}</p>
                     </div>
                     <button
                       type="button"
@@ -631,7 +699,7 @@ export function LoginGateView({
                           setStep('phone');
                         }
                       }}
-                      className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-red-700 border border-[#E2E8E4] rounded-lg hover:bg-red-50 shrink-0 cursor-pointer"
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-red-700 dark:text-red-400 border border-[#E2E8E4] dark:border-[#26362C] rounded-lg hover:bg-red-50 dark:hover:bg-red-950/40 shrink-0 cursor-pointer"
                     >
                       <LogOut className="w-3.5 h-3.5" />
                       <span>{t.login.signOut}</span>
@@ -639,7 +707,7 @@ export function LoginGateView({
                   </div>
 
                   {error && (
-                    <div role="alert" className="p-3 bg-red-50 border border-red-200 rounded-lg text-xs text-red-800">
+                    <div role="alert" className="p-3 bg-red-50 dark:bg-red-950/40 border border-red-200 dark:border-red-800/60 rounded-lg text-xs text-red-800 dark:text-red-200">
                       {error}
                     </div>
                   )}
@@ -649,7 +717,7 @@ export function LoginGateView({
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                     {roleChoice === 'farmer' ? (
                       <div>
-                        <label className="block text-xs font-medium text-[#111C16] mb-1">
+                        <label className="block text-xs font-medium text-[#111C16] dark:text-[#EDF5EF] mb-1">
                           {xt.farmerNameLabel} *
                         </label>
                         <input
@@ -659,13 +727,13 @@ export function LoginGateView({
                           value={farmerName}
                           onChange={(e) => setFarmerName(e.target.value)}
                           placeholder={xt.farmerNameLabel}
-                          className="w-full px-3 py-2 border border-[#E2E8E4] rounded-lg text-sm"
+                          className="w-full px-3 py-2 bg-white dark:bg-[#16221B] border border-[#E2E8E4] dark:border-[#26362C] text-[#111C16] dark:text-[#EDF5EF] rounded-lg text-sm"
                         />
                       </div>
                     ) : (
                       <>
                         <div>
-                          <label className="block text-xs font-medium text-[#111C16] mb-1">
+                          <label className="block text-xs font-medium text-[#111C16] dark:text-[#EDF5EF] mb-1">
                             {xt.providerNameLabel} *
                           </label>
                           <input
@@ -675,11 +743,11 @@ export function LoginGateView({
                             value={providerName}
                             onChange={(e) => setProviderName(e.target.value)}
                             placeholder={xt.providerNameLabel}
-                            className="w-full px-3 py-2 border border-[#E2E8E4] rounded-lg text-sm"
+                            className="w-full px-3 py-2 bg-white dark:bg-[#16221B] border border-[#E2E8E4] dark:border-[#26362C] text-[#111C16] dark:text-[#EDF5EF] rounded-lg text-sm"
                           />
                         </div>
                         <div>
-                          <label className="block text-xs font-medium text-[#111C16] mb-1">
+                          <label className="block text-xs font-medium text-[#111C16] dark:text-[#EDF5EF] mb-1">
                             {t.login.businessLabel}
                           </label>
                           <input
@@ -688,14 +756,14 @@ export function LoginGateView({
                             value={businessName}
                             onChange={(e) => setBusinessName(e.target.value)}
                             placeholder={t.profileModal.businessPlaceholder}
-                            className="w-full px-3 py-2 border border-[#E2E8E4] rounded-lg text-sm"
+                            className="w-full px-3 py-2 bg-white dark:bg-[#16221B] border border-[#E2E8E4] dark:border-[#26362C] text-[#111C16] dark:text-[#EDF5EF] rounded-lg text-sm"
                           />
                         </div>
                       </>
                     )}
 
                     <div>
-                      <label className="block text-xs font-medium text-[#111C16] mb-1">
+                      <label className="block text-xs font-medium text-[#111C16] dark:text-[#EDF5EF] mb-1">
                         {t.login.phoneLabel}
                       </label>
                       <input
@@ -705,17 +773,18 @@ export function LoginGateView({
                         value={phoneInput}
                         onChange={(e) => setPhoneInput(e.target.value)}
                         placeholder="+91 98765 43210"
-                        className="w-full px-3 py-2 border border-[#E2E8E4] rounded-lg text-sm font-mono-num"
+                        className="w-full px-3 py-2 bg-white dark:bg-[#16221B] border border-[#E2E8E4] dark:border-[#26362C] text-[#111C16] dark:text-[#EDF5EF] rounded-lg text-sm font-mono-num"
                       />
                     </div>
                   </div>
 
                   {/* Modern Delivery-Style Farm Land Address / Provider Base Address Setup */}
-                  <div className="pt-2 border-t border-[#E2E8E4]">
+                  <div className="pt-2 border-t border-[#E2E8E4] dark:border-[#26362C]">
                     <FarmAddressFields
                       compact
                       roleType={roleChoice}
                       language={language}
+                      t={t}
                       label={addrLabel}
                       onLabelChange={setAddrLabel}
                       surveyOrHouseNo={surveyOrHouseNo}
@@ -724,6 +793,8 @@ export function LoginGateView({
                       onVillageChange={setVillage}
                       taluk={taluk}
                       onTalukChange={setTaluk}
+                      stateName={stateName}
+                      onStateNameChange={setStateName}
                       district={district}
                       onDistrictChange={setDistrict}
                       pincode={pincode}
@@ -737,7 +808,12 @@ export function LoginGateView({
                       gpsCoords={gpsCoords}
                       gpsLoading={gpsLoading}
                       gpsMsg={gpsMsg}
+                      gpsError={gpsError}
+                      gpsConfirmed={gpsConfirmed}
+                      resolvingAddress={resolvingAddress}
                       onAttachGps={handleAttachGps}
+                      onMapCoordsChange={handleMapCoordsChange}
+                      onConfirmMapLocation={handleConfirmMapLocation}
                     />
                   </div>
 
@@ -753,7 +829,7 @@ export function LoginGateView({
             </div>
 
             {/* Right Visual Panel */}
-            <div className="lg:col-span-5 rounded-xl overflow-hidden border border-[#E2E8E4] min-h-[280px] bg-slate-100 relative">
+            <div className="lg:col-span-5 rounded-xl overflow-hidden border border-[#E2E8E4] dark:border-[#26362C] min-h-[280px] bg-slate-100 dark:bg-[#131D17] relative">
               <img
                 src="/src/assets/images/hero_agriconnect_tractor_1797010358042.jpg"
                 alt="Agricultural tractor preparing farmland at sunrise"

@@ -138,6 +138,11 @@ export const requireAuth = async (
     return;
   }
 
+  if (!/^[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$/.test(token)) {
+    res.status(401).json({ error: 'Unauthorized: Invalid token' });
+    return;
+  }
+
   try {
     const decoded = await adminAuth.verifyIdToken(token);
     req.user = decoded;
@@ -150,7 +155,17 @@ export const requireAuth = async (
     next();
     return;
   } catch (error) {
-    console.error('Error verifying Firebase ID token:', error);
+    const code = (error as { code?: string })?.code;
+    if (
+      code !== 'auth/argument-error' &&
+      code !== 'auth/id-token-expired' &&
+      code !== 'auth/id-token-revoked'
+    ) {
+      console.info(
+        'Firebase ID token verification rejected:',
+        error instanceof Error ? error.message : String(error),
+      );
+    }
     res.status(401).json({ error: 'Unauthorized: Invalid token' });
     return;
   }

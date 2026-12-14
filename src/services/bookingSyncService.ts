@@ -147,6 +147,7 @@ export async function fetchSyncedBookingsAndNotifications(): Promise<{
 }
 
 export async function createSyncedBooking(params: {
+  id?: string;
   service: ServiceListing;
   farmerName: string;
   farmerPhone: string;
@@ -176,6 +177,7 @@ export async function createSyncedBooking(params: {
   const res = await apiFetch('/api/bookings', {
     method: 'POST',
     body: JSON.stringify({
+      ...(params.id ? { id: params.id } : {}),
       serviceId: params.service.id,
       serviceTitle: params.service.title,
       categoryName: params.service.categoryName,

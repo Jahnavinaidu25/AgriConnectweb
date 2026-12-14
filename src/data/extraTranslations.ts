@@ -135,6 +135,25 @@ export interface ExtraTranslations {
   shareExactGpsCheckbox: string;
   gpsSharedAllowedNotice: string;
   gpsPrivateNotice: string;
+  // Live Farm GPS, Reverse Geocoding, Karnataka Districts & Theme Toggle
+  stateLabel: string;
+  selectDistrictPlaceholder: string;
+  districtPlaceholderOther: string;
+  karnatakaDistrictsHint: string;
+  gpsDetectingAddress: string;
+  gpsErrorDenied: string;
+  gpsErrorUnavailable: string;
+  gpsErrorTimeout: string;
+  gpsErrorInsecure: string;
+  gpsErrorUnsupported: string;
+  reverseGeocodeError: string;
+  adjustMarkerHint: string;
+  confirmLocationBtn: string;
+  locationConfirmedBadge: string;
+  themeLightLabel: string;
+  themeDarkLabel: string;
+  switchToDarkTooltip: string;
+  switchToLightTooltip: string;
 }
 
 export const EXTRA_TRANSLATIONS: Record<PreferredLanguage, ExtraTranslations> = {
@@ -265,6 +284,24 @@ export const EXTRA_TRANSLATIONS: Record<PreferredLanguage, ExtraTranslations> = 
     shareExactGpsCheckbox: 'Share my precise GPS coordinates with the assigned provider',
     gpsSharedAllowedNotice: 'Precise GPS will be shared only with the provider assigned to this booking.',
     gpsPrivateNotice: 'Precise GPS stays private — only your written farm/village address will be shared.',
+    stateLabel: 'State',
+    selectDistrictPlaceholder: 'Select Karnataka district (31 districts)',
+    districtPlaceholderOther: 'Enter district name',
+    karnatakaDistrictsHint: 'All 31 Karnataka districts supported',
+    gpsDetectingAddress: 'Detecting GPS & identifying farm address...',
+    gpsErrorDenied: 'Location permission denied. Allow browser location access or drag the map pin manually.',
+    gpsErrorUnavailable: 'GPS is off or unavailable on this device. Enable device location or set the map pin manually.',
+    gpsErrorTimeout: 'GPS request timed out. Move to an open area and try again, or place the pin on the map.',
+    gpsErrorInsecure: 'Live GPS requires a secure HTTPS connection.',
+    gpsErrorUnsupported: 'Your browser does not support GPS geolocation. Please enter your farm address manually.',
+    reverseGeocodeError: 'GPS coordinates found, but automatic address lookup failed. Please select district and village manually.',
+    adjustMarkerHint: 'Drag the green/amber marker or tap anywhere on the map to adjust your farm location.',
+    confirmLocationBtn: 'Confirm Farm Location',
+    locationConfirmedBadge: 'Farm Location Confirmed',
+    themeLightLabel: 'Light',
+    themeDarkLabel: 'Dark',
+    switchToDarkTooltip: 'Switch to Dark Mode',
+    switchToLightTooltip: 'Switch to Light Mode',
   },
   Kannada: {
     bothRoleTitle: 'ಎರಡೂ (ರೈತ ಮತ್ತು ಸೇವಾ ಪೂರೈಕೆದಾರ)',
@@ -393,6 +430,24 @@ export const EXTRA_TRANSLATIONS: Record<PreferredLanguage, ExtraTranslations> = 
     shareExactGpsCheckbox: 'ನಿಯೋಜಿತ ಸೇವಾ ಪೂರೈಕೆದಾರರೊಂದಿಗೆ ನನ್ನ ನಿಖರ GPS ಸ್ಥಳ ಹಂಚಿಕೊಳ್ಳಿ',
     gpsSharedAllowedNotice: 'ಈ ಬುಕಿಂಗ್‌ಗೆ ನಿಯೋಜಿತ ಪೂರೈಕೆದಾರರಿಗೆ ಮಾತ್ರ ನಿಖರ GPS ಹಂಚಿಕೊಳ್ಳಲಾಗುತ್ತದೆ.',
     gpsPrivateNotice: 'ನಿಖರ GPS ಗೌಪ್ಯವಾಗಿರುತ್ತದೆ — ನಿಮ್ಮ ಗ್ರಾಮದ ವಿಳಾಸ ಮಾತ್ರ ಹಂಚಿಕೊಳ್ಳಲಾಗುತ್ತದೆ.',
+    stateLabel: 'ರಾಜ್ಯ',
+    selectDistrictPlaceholder: 'ಕರ್ನಾಟಕದ ಜಿಲ್ಲೆ ಆಯ್ಕೆಮಾಡಿ (31 ಜಿಲ್ಲೆಗಳು)',
+    districtPlaceholderOther: 'ಜಿಲ್ಲೆಯ ಹೆಸರು ನಮೂದಿಸಿ',
+    karnatakaDistrictsHint: 'ಕರ್ನಾಟಕದ ಎಲ್ಲಾ 31 ಜಿಲ್ಲೆಗಳು ಲಭ್ಯವಿವೆ',
+    gpsDetectingAddress: 'GPS ಮತ್ತು ಜಮೀನಿನ ವಿಳಾಸ ಪತ್ತೆಮಾಡಲಾಗುತ್ತಿದೆ...',
+    gpsErrorDenied: 'ಸ್ಥಳ ಅನುಮತಿ ನಿರಾಕರಿಸಲಾಗಿದೆ. ಬ್ರೌಸರ್‌ನಲ್ಲಿ ಅನುಮತಿ ನೀಡಿ ಅಥವಾ ನಕ್ಷೆಯಲ್ಲಿ ಪಿನ್ ಜರುಗಿಸಿ.',
+    gpsErrorUnavailable: 'GPS ಆಫ್ ಆಗಿದೆ ಅಥವಾ ಲಭ್ಯವಿಲ್ಲ. ದಯವಿಟ್ಟು ಸ್ಥಳ ಸೇವೆ ಆನ್ ಮಾಡಿ ಅಥವಾ ನಕ್ಷೆಯಲ್ಲಿ ಪಿನ್ ಇರಿಸಿ.',
+    gpsErrorTimeout: 'GPS ಸಮಯ ಮೀರಿದೆ. ತೆರೆದ ಸ್ಥಳದಿಂದ ಮತ್ತೆ ಪ್ರಯತ್ನಿಸಿ ಅಥವಾ ನಕ್ಷೆಯಲ್ಲಿ ಗುರುತಿಸಿ.',
+    gpsErrorInsecure: 'ಲೈವ್ GPS ಗಾಗಿ HTTPS ಸಂಪರ್ಕ ಅಗತ್ಯವಿದೆ.',
+    gpsErrorUnsupported: 'ಈ ಬ್ರೌಸರ್ GPS ಬೆಂಬಲಿಸುವುದಿಲ್ಲ. ದಯವಿಟ್ಟು ವಿಳಾಸವನ್ನು ಕೈಯಾರೆ ನಮೂದಿಸಿ.',
+    reverseGeocodeError: 'GPS ಸ್ಥಳ ಸಿಕ್ಕಿದೆ, ಆದರೆ ವಿಳಾಸ ಸ್ವಯಂಚಾಲಿತವಾಗಿ ಸಿಗಲಿಲ್ಲ. ದಯವಿಟ್ಟು ಜಿಲ್ಲೆ ಮತ್ತು ಗ್ರಾಮ ನಮೂದಿಸಿ.',
+    adjustMarkerHint: 'ನಿಖರ ಜಮೀನಿನ ಸ್ಥಳ ಸರಿಹೊಂದಿಸಲು ನಕ್ಷೆಯ ಪಿನ್ ಎಳೆಯಿರಿ ಅಥವಾ ನಕ್ಷೆ ಮೇಲೆ ಟ್ಯಾಪ್ ಮಾಡಿ.',
+    confirmLocationBtn: 'ಜಮೀನಿನ ಸ್ಥಳ ದೃಢೀಕರಿಸಿ',
+    locationConfirmedBadge: 'ಜಮೀನಿನ ಸ್ಥಳ ದೃಢೀಕರಿಸಲಾಗಿದೆ',
+    themeLightLabel: 'ಲೈಟ್',
+    themeDarkLabel: 'ಡಾರ್ಕ್',
+    switchToDarkTooltip: 'ಡಾರ್ಕ್ ಮೋಡ್‌ಗೆ ಬದಲಾಯಿಸಿ',
+    switchToLightTooltip: 'ಲೈಟ್ ಮೋಡ್‌ಗೆ ಬದಲಾಯಿಸಿ',
   },
   Hindi: {
     bothRoleTitle: 'दोनों (किसान और सेवा प्रदाता)',
@@ -521,6 +576,24 @@ export const EXTRA_TRANSLATIONS: Record<PreferredLanguage, ExtraTranslations> = 
     shareExactGpsCheckbox: 'असाइन किए गए सेवा प्रदाता के साथ मेरा सटीक GPS स्थान साझा करें',
     gpsSharedAllowedNotice: 'सटीक GPS केवल इस बुकिंग के सेवा प्रदाता के साथ साझा किया जाएगा।',
     gpsPrivateNotice: 'सटीक GPS गुप्त रहेगा — केवल आपका लिखा गांव/खेत का पता साझा होगा।',
+    stateLabel: 'राज्य',
+    selectDistrictPlaceholder: 'कर्नाटक जिला चुनें (31 जिले)',
+    districtPlaceholderOther: 'जिले का नाम लिखें',
+    karnatakaDistrictsHint: 'कर्नाटक के सभी 31 जिले उपलब्ध हैं',
+    gpsDetectingAddress: 'GPS और खेत का पता पहचाना जा रहा है...',
+    gpsErrorDenied: 'स्थान अनुमति अस्वीकार की गई। ब्राउज़र अनुमति दें या मानचित्र पर पिन खिसकाएं।',
+    gpsErrorUnavailable: 'GPS बंद है या उपलब्ध नहीं है। डिवाइस लोकेशन चालू करें या मानचित्र पर पिन सेट करें।',
+    gpsErrorTimeout: 'GPS समय समाप्त हो गया। खुले स्थान से पुनः प्रयास करें या मानचित्र पर पिन लगाएं।',
+    gpsErrorInsecure: 'लाइव GPS के लिए HTTPS कनेक्शन आवश्यक है।',
+    gpsErrorUnsupported: 'यह ब्राउज़र GPS जियोलोकेशन का समर्थन नहीं करता। कृपया पता मैन्युअल रूप से दर्ज करें।',
+    reverseGeocodeError: 'GPS निर्देशांक मिल गए, लेकिन स्वतः पता नहीं मिला। कृपया जिला व गांव चुनें।',
+    adjustMarkerHint: 'सटीक खेत स्थान चुनने के लिए मार्कर को खींचें या मानचित्र पर कहीं भी टैप करें।',
+    confirmLocationBtn: 'खेत का स्थान कन्फर्म करें',
+    locationConfirmedBadge: 'खेत का स्थान कन्फर्म हुआ',
+    themeLightLabel: 'लाइट',
+    themeDarkLabel: 'डार्क',
+    switchToDarkTooltip: 'डार्क मोड चालू करें',
+    switchToLightTooltip: 'लाइट मोड चालू करें',
   },
   Telugu: {
     bothRoleTitle: 'రెండూ (రైతు & సేవా ప్రదాత)',
@@ -649,5 +722,23 @@ export const EXTRA_TRANSLATIONS: Record<PreferredLanguage, ExtraTranslations> = 
     shareExactGpsCheckbox: 'కేటాయించిన సేవా ప్రదాతతో నా ఖచ్చితమైన GPS స్థానం పంచుకోండి',
     gpsSharedAllowedNotice: 'ఖచ్చితమైన GPS ఈ బుకింగ్ సేవా ప్రదాతతో మాత్రమే పంచుకోబడుతుంది.',
     gpsPrivateNotice: 'ఖచ్చితమైన GPS గోప్యంగా ఉంటుంది — మీ పొలం/గ్రామ చిరునామా మాత్రమే పంచుకోబడుతుంది.',
+    stateLabel: 'రాష్ట్రం',
+    selectDistrictPlaceholder: 'కర్ణాటక జిల్లా ఎంచుకోండి (31 జిల్లాలు)',
+    districtPlaceholderOther: 'జిల్లా పేరు నమోదు చేయండి',
+    karnatakaDistrictsHint: 'కర్ణాటకలోని మొత్తం 31 జిల్లాలు అందుబాటులో ఉన్నాయి',
+    gpsDetectingAddress: 'GPS మరియు పొలం చిరునామాను గుర్తిస్తోంది...',
+    gpsErrorDenied: 'స్థాన అనుమతి నిరాకరించబడింది. బ్రౌజర్‌లో అనుమతి ఇవ్వండి లేదా మ్యాప్ పిన్‌ను జరపండి.',
+    gpsErrorUnavailable: 'GPS ఆఫ్‌లో ఉంది లేదా అందుబాటులో లేదు. లొకేషన్ ఆన్ చేయండి లేదా మ్యాప్‌లో పిన్ ఉంచండి.',
+    gpsErrorTimeout: 'GPS సమయం ముగిసింది. మళ్లీ ప్రయత్నించండి లేదా మ్యాప్‌లో పిన్ సర్దండి.',
+    gpsErrorInsecure: 'లైవ్ GPS కోసం HTTPS కనెక్షన్ అవసరం.',
+    gpsErrorUnsupported: 'మీ బ్రౌజర్ GPS సపోర్ట్ చేయదు. దయచేసి చిరునామాను మాన్యువల్‌గా నమోదు చేయండి.',
+    reverseGeocodeError: 'GPS అక్షాంశాలు దొరికాయి కానీ చిరునామా ఆటోమేటిక్‌గా రాలేదు. దయచేసి జిల్లా, గ్రామం నమోదు చేయండి.',
+    adjustMarkerHint: 'మీ పొలం స్థానాన్ని సరిచేయడానికి పిన్‌ను లాగండి లేదా మ్యాప్‌పై నొక్కండి.',
+    confirmLocationBtn: 'పొలం స్థానాన్ని నిర్ధారించండి',
+    locationConfirmedBadge: 'పొలం స్థానం నిర్ధారించబడింది',
+    themeLightLabel: 'లైట్',
+    themeDarkLabel: 'డార్క్',
+    switchToDarkTooltip: 'డార్క్ మోడ్‌కు మార్చండి',
+    switchToLightTooltip: 'లైట్ మోడ్‌కు మార్చండి',
   },
 };

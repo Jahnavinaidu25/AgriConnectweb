@@ -1,8 +1,6 @@
 import crypto from 'node:crypto';
 import { and, desc, eq, inArray, or } from 'drizzle-orm';
-import { DEMO_PROVIDER_CONTACTS, DEMO_PROVIDER_DIGITS, DEMO_PROVIDER_PHONE } from '../data/demoData.ts';
 import type { AuthActor } from '../middleware/auth.ts';
-import { normalizePhoneDigits } from '../middleware/auth.ts';
 import {
   AppNotification,
   BLUEPRINT_LIMITS,
@@ -96,15 +94,11 @@ export function resolveProviderRouting(rawProviderId: string): {
   rawProviderId: string;
   defaultPhone: string;
 } {
-  const cleanRaw = sanitizeId(rawProviderId || `phone_${DEMO_PROVIDER_DIGITS}`);
-  const demoMeta = DEMO_PROVIDER_CONTACTS[cleanRaw];
-  const isStarterOrDemo =
-    cleanRaw.startsWith('demo_provider_') || cleanRaw === `phone_${DEMO_PROVIDER_DIGITS}`;
-
+  const cleanRaw = sanitizeId(rawProviderId);
   return {
-    canonicalProviderId: isStarterOrDemo ? `phone_${DEMO_PROVIDER_DIGITS}` : cleanRaw,
+    canonicalProviderId: cleanRaw,
     rawProviderId: cleanRaw,
-    defaultPhone: demoMeta?.phone || (isStarterOrDemo ? DEMO_PROVIDER_PHONE : ''),
+    defaultPhone: '',
   };
 }
 
@@ -112,24 +106,9 @@ function getActorProviderAliases(actor: AuthActor): {
   uidMatches: string[];
   rawMatches: string[];
 } {
-  const uidMatches = [actor.uid];
-  const rawMatches = [actor.uid];
-
-  if (actor.phone) {
-    const actorDigits = normalizePhoneDigits(actor.phone);
-    if (actorDigits === DEMO_PROVIDER_DIGITS && !uidMatches.includes(`phone_${DEMO_PROVIDER_DIGITS}`)) {
-      uidMatches.push(`phone_${DEMO_PROVIDER_DIGITS}`);
-    }
-    for (const [key, meta] of Object.entries(DEMO_PROVIDER_CONTACTS)) {
-      if (normalizePhoneDigits(meta.phone) === actorDigits) {
-        rawMatches.push(key);
-      }
-    }
-  }
-
   return {
-    uidMatches: Array.from(new Set(uidMatches)),
-    rawMatches: Array.from(new Set(rawMatches)),
+    uidMatches: [actor.uid],
+    rawMatches: [actor.uid],
   };
 }
 

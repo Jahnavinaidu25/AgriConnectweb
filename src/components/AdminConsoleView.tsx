@@ -129,10 +129,10 @@ export function AdminConsoleView({
 
   return (
     <div className="max-w-[1280px] mx-auto px-4 sm:px-6 py-8 space-y-6">
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pb-5 border-b border-[#E2E8E4]">
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pb-5 border-b border-[#E2E8E4] dark:border-[#26362C]">
         <div>
-          <h1 className="text-2xl font-bold text-[#111C16]">Administrator Console</h1>
-          <p className="text-sm text-[#4A5951] mt-1">
+          <h1 className="text-2xl font-bold text-[#111C16] dark:text-[#EDF5EF]">Administrator Console</h1>
+          <p className="text-sm text-[#4A5951] dark:text-[#9BB0A3] mt-1">
             Verify service providers, manage agricultural categories, monitor bookings, and resolve reports.
           </p>
         </div>
@@ -143,42 +143,42 @@ export function AdminConsoleView({
           onClick={handleSeed}
           className="px-4 py-2 text-xs font-semibold bg-emerald-700 text-white rounded-lg hover:bg-emerald-800 disabled:opacity-50 whitespace-nowrap shrink-0 cursor-pointer"
         >
-          {seeding ? 'Syncing Starter Catalog...' : 'Sync 14 Categories & Starter Listings'}
+          {seeding ? 'Syncing Categories...' : 'Sync 14 Categories'}
         </button>
       </div>
 
       {adminError && (
-        <div role="alert" className="p-3 bg-red-50 border border-red-200 rounded-xl text-xs text-red-800">
+        <div role="alert" className="p-3 bg-red-50 dark:bg-red-950/40 border border-red-200 dark:border-red-800/60 rounded-xl text-xs text-red-800 dark:text-red-200">
           {adminError}
         </div>
       )}
 
       {/* KPI Summary Strip */}
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
-        <div className="bg-white border border-[#E2E8E4] rounded-xl p-5">
-          <div className="text-xs text-[#4A5951]">Registered Accounts</div>
-          <div className="font-mono-num text-2xl font-bold text-[#111C16] mt-1">{users.length}</div>
+        <div className="bg-white dark:bg-[#131D17] border border-[#E2E8E4] dark:border-[#26362C] rounded-xl p-5">
+          <div className="text-xs text-[#4A5951] dark:text-[#9BB0A3]">Registered Accounts</div>
+          <div className="font-mono-num text-2xl font-bold text-[#111C16] dark:text-[#EDF5EF] mt-1">{users.length}</div>
         </div>
-        <div className="bg-white border border-[#E2E8E4] rounded-xl p-5">
-          <div className="text-xs text-[#4A5951]">Pending Verifications</div>
-          <div className="font-mono-num text-2xl font-bold text-amber-700 mt-1">
+        <div className="bg-white dark:bg-[#131D17] border border-[#E2E8E4] dark:border-[#26362C] rounded-xl p-5">
+          <div className="text-xs text-[#4A5951] dark:text-[#9BB0A3]">Pending Verifications</div>
+          <div className="font-mono-num text-2xl font-bold text-amber-700 dark:text-amber-400 mt-1">
             {pendingProviders.length}
           </div>
         </div>
-        <div className="bg-white border border-[#E2E8E4] rounded-xl p-5">
-          <div className="text-xs text-[#4A5951]">Bookings Monitored</div>
-          <div className="font-mono-num text-2xl font-bold text-[#111C16] mt-1">{bookings.length}</div>
+        <div className="bg-white dark:bg-[#131D17] border border-[#E2E8E4] dark:border-[#26362C] rounded-xl p-5">
+          <div className="text-xs text-[#4A5951] dark:text-[#9BB0A3]">Bookings Monitored</div>
+          <div className="font-mono-num text-2xl font-bold text-[#111C16] dark:text-[#EDF5EF] mt-1">{bookings.length}</div>
         </div>
-        <div className="bg-white border border-[#E2E8E4] rounded-xl p-5">
-          <div className="text-xs text-[#4A5951]">Gross Booking Value</div>
-          <div className="font-mono-num text-2xl font-bold text-emerald-800 mt-1">
+        <div className="bg-white dark:bg-[#131D17] border border-[#E2E8E4] dark:border-[#26362C] rounded-xl p-5">
+          <div className="text-xs text-[#4A5951] dark:text-[#9BB0A3]">Gross Booking Value</div>
+          <div className="font-mono-num text-2xl font-bold text-emerald-800 dark:text-emerald-300 mt-1">
             ₹{totalVolume.toLocaleString('en-IN')}
           </div>
         </div>
       </div>
 
       {/* Section Tabs */}
-      <div className="flex flex-wrap items-center gap-1 p-1 bg-white border border-[#E2E8E4] rounded-lg w-fit">
+      <div className="flex flex-wrap items-center gap-1 p-1 bg-white dark:bg-[#131D17] border border-[#E2E8E4] dark:border-[#26362C] rounded-lg w-fit">
         {(
           [
             { id: 'providers', label: `Providers (${providers.length})` },
@@ -195,7 +195,7 @@ export function AdminConsoleView({
             className={`px-3.5 py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap cursor-pointer ${
               tab === item.id
                 ? 'bg-emerald-700 text-white'
-                : 'text-[#4A5951] hover:text-[#111C16]'
+                : 'text-[#4A5951] dark:text-[#9BB0A3] hover:text-[#111C16] dark:hover:text-[#EDF5EF]'
             }`}
           >
             {item.label}
@@ -205,10 +205,10 @@ export function AdminConsoleView({
 
       {/* Tab 1: Accounts & Provider Verification */}
       {tab === 'providers' && (
-        <div className="bg-white border border-[#E2E8E4] rounded-xl overflow-x-auto">
+        <div className="bg-white dark:bg-[#131D17] border border-[#E2E8E4] dark:border-[#26362C] rounded-xl overflow-x-auto">
           <table className="w-full text-left border-collapse text-sm">
             <thead>
-              <tr className="border-b border-[#E2E8E4] text-xs text-[#4A5951] bg-[#F7F9F7]">
+              <tr className="border-b border-[#E2E8E4] dark:border-[#26362C] text-xs text-[#4A5951] dark:text-[#9BB0A3] bg-[#F7F9F7] dark:bg-[#101914]">
                 <th className="py-3 px-4 font-medium">User / Business</th>
                 <th className="py-3 px-4 font-medium">Role</th>
                 <th className="py-3 px-4 font-medium">District</th>
@@ -217,39 +217,39 @@ export function AdminConsoleView({
                 <th className="py-3 px-4 font-medium text-right">Actions</th>
               </tr>
             </thead>
-            <tbody className="divide-y divide-[#E2E8E4]">
+            <tbody className="divide-y divide-[#E2E8E4] dark:divide-[#26362C] text-[#111C16] dark:text-[#EDF5EF]">
               {users.length === 0 ? (
                 <tr>
-                  <td colSpan={6} className="py-8 px-4 text-center text-xs text-[#4A5951]">
+                  <td colSpan={6} className="py-8 px-4 text-center text-xs text-[#4A5951] dark:text-[#9BB0A3]">
                     No user profiles found yet.
                   </td>
                 </tr>
               ) : (
                 users.map((u) => (
-                  <tr key={u.uid} className="hover:bg-slate-50/70">
+                  <tr key={u.uid} className="hover:bg-slate-50/70 dark:hover:bg-[#1A2820]">
                     <td className="py-3 px-4">
-                      <div className="font-medium text-[#111C16]">
+                      <div className="font-medium text-[#111C16] dark:text-[#EDF5EF]">
                         {u.businessName || u.displayName}
                       </div>
-                      <div className="text-xs text-[#4A5951]">{u.displayName}</div>
+                      <div className="text-xs text-[#4A5951] dark:text-[#9BB0A3]">{u.displayName}</div>
                     </td>
                     <td className="py-3 px-4 capitalize text-xs">{u.role}</td>
-                    <td className="py-3 px-4 text-xs text-[#4A5951]">{u.district}</td>
+                    <td className="py-3 px-4 text-xs text-[#4A5951] dark:text-[#9BB0A3]">{u.district}</td>
                     <td className="py-3 px-4 font-mono-num text-xs">
                       {u.licenceNumber || '—'}
                     </td>
                     <td className="py-3 px-4 text-xs font-medium">
                       {u.verificationStatus === 'verified' ? (
-                        <span className="inline-flex items-center gap-1 text-emerald-700">
+                        <span className="inline-flex items-center gap-1 text-emerald-700 dark:text-emerald-400">
                           <ShieldCheck className="w-3.5 h-3.5" />
                           <span>Verified</span>
                         </span>
                       ) : u.verificationStatus === 'pending' ? (
-                        <span className="text-amber-700">Pending Review</span>
+                        <span className="text-amber-700 dark:text-amber-400">Pending Review</span>
                       ) : u.verificationStatus === 'rejected' ? (
-                        <span className="text-red-700">Rejected</span>
+                        <span className="text-red-700 dark:text-red-400">Rejected</span>
                       ) : (
-                        <span className="text-[#4A5951]">None</span>
+                        <span className="text-[#4A5951] dark:text-[#9BB0A3]">None</span>
                       )}
                     </td>
                     <td className="py-3 px-4 text-right space-x-2 whitespace-nowrap">
@@ -269,7 +269,7 @@ export function AdminConsoleView({
                           type="button"
                           disabled={busyId === u.uid}
                           onClick={() => handleVerify(u, 'rejected')}
-                          className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium border border-[#E2E8E4] text-red-700 rounded-md hover:bg-red-50 cursor-pointer"
+                          className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium border border-[#E2E8E4] dark:border-[#26362C] text-red-700 dark:text-red-400 rounded-md hover:bg-red-50 dark:hover:bg-red-950/40 cursor-pointer"
                         >
                           <XCircle className="w-3.5 h-3.5" />
                           <span>Reject</span>
@@ -289,10 +289,10 @@ export function AdminConsoleView({
         <div className="space-y-6">
           <form
             onSubmit={handleCreateCategory}
-            className="bg-white border border-[#E2E8E4] rounded-xl p-5 grid grid-cols-1 md:grid-cols-12 gap-4 items-end"
+            className="bg-white dark:bg-[#131D17] border border-[#E2E8E4] dark:border-[#26362C] rounded-xl p-5 grid grid-cols-1 md:grid-cols-12 gap-4 items-end"
           >
             <div className="md:col-span-4">
-              <label className="block text-xs font-medium text-[#111C16] mb-1">
+              <label className="block text-xs font-medium text-[#111C16] dark:text-[#EDF5EF] mb-1">
                 New Category Name
               </label>
               <input
@@ -302,11 +302,11 @@ export function AdminConsoleView({
                 value={newCatName}
                 onChange={(e) => setNewCatName(e.target.value)}
                 placeholder="e.g., Greenhouse Setup"
-                className="w-full px-3 py-2 border border-[#E2E8E4] rounded-lg text-sm"
+                className="w-full px-3 py-2 bg-white dark:bg-[#101914] border border-[#E2E8E4] dark:border-[#26362C] rounded-lg text-sm text-[#111C16] dark:text-[#EDF5EF] placeholder:text-slate-400 dark:placeholder:text-slate-500"
               />
             </div>
             <div className="md:col-span-6">
-              <label className="block text-xs font-medium text-[#111C16] mb-1">
+              <label className="block text-xs font-medium text-[#111C16] dark:text-[#EDF5EF] mb-1">
                 Description
               </label>
               <input
@@ -315,7 +315,7 @@ export function AdminConsoleView({
                 value={newCatDesc}
                 onChange={(e) => setNewCatDesc(e.target.value)}
                 placeholder="Short agricultural service description"
-                className="w-full px-3 py-2 border border-[#E2E8E4] rounded-lg text-sm"
+                className="w-full px-3 py-2 bg-white dark:bg-[#101914] border border-[#E2E8E4] dark:border-[#26362C] rounded-lg text-sm text-[#111C16] dark:text-[#EDF5EF] placeholder:text-slate-400 dark:placeholder:text-slate-500"
               />
             </div>
             <div className="md:col-span-2">
@@ -330,10 +330,10 @@ export function AdminConsoleView({
             </div>
           </form>
 
-          <div className="bg-white border border-[#E2E8E4] rounded-xl overflow-x-auto">
+          <div className="bg-white dark:bg-[#131D17] border border-[#E2E8E4] dark:border-[#26362C] rounded-xl overflow-x-auto">
             <table className="w-full text-left border-collapse text-sm">
               <thead>
-                <tr className="border-b border-[#E2E8E4] text-xs text-[#4A5951] bg-[#F7F9F7]">
+                <tr className="border-b border-[#E2E8E4] dark:border-[#26362C] text-xs text-[#4A5951] dark:text-[#9BB0A3] bg-[#F7F9F7] dark:bg-[#101914]">
                   <th className="py-3 px-4 font-medium">Order</th>
                   <th className="py-3 px-4 font-medium">Category</th>
                   <th className="py-3 px-4 font-medium">Description</th>
@@ -341,12 +341,12 @@ export function AdminConsoleView({
                   <th className="py-3 px-4 font-medium text-right">Action</th>
                 </tr>
               </thead>
-              <tbody className="divide-y divide-[#E2E8E4]">
+              <tbody className="divide-y divide-[#E2E8E4] dark:divide-[#26362C] text-[#111C16] dark:text-[#EDF5EF]">
                 {categories.map((cat) => (
-                  <tr key={cat.id}>
+                  <tr key={cat.id} className="hover:bg-slate-50/70 dark:hover:bg-[#1A2820]">
                     <td className="py-3 px-4 font-mono-num text-xs">{cat.sortOrder}</td>
-                    <td className="py-3 px-4 font-medium text-[#111C16]">{cat.name}</td>
-                    <td className="py-3 px-4 text-xs text-[#4A5951]">{cat.description}</td>
+                    <td className="py-3 px-4 font-medium text-[#111C16] dark:text-[#EDF5EF]">{cat.name}</td>
+                    <td className="py-3 px-4 text-xs text-[#4A5951] dark:text-[#9BB0A3]">{cat.description}</td>
                     <td className="py-3 px-4 text-xs">
                       {cat.isActive ? 'Active' : 'Hidden'}
                     </td>
@@ -368,7 +368,7 @@ export function AdminConsoleView({
                             }),
                           )
                         }
-                        className="px-3 py-1 text-xs font-medium border border-[#E2E8E4] rounded-md hover:bg-slate-50 cursor-pointer disabled:opacity-50"
+                        className="px-3 py-1 text-xs font-medium border border-[#E2E8E4] dark:border-[#26362C] text-[#111C16] dark:text-[#EDF5EF] rounded-md hover:bg-slate-50 dark:hover:bg-[#1E2E24] cursor-pointer disabled:opacity-50"
                       >
                         {cat.isActive ? 'Deactivate' : 'Activate'}
                       </button>
@@ -383,10 +383,10 @@ export function AdminConsoleView({
 
       {/* Tab 3: Service Listings Moderation */}
       {tab === 'services' && (
-        <div className="bg-white border border-[#E2E8E4] rounded-xl overflow-x-auto">
+        <div className="bg-white dark:bg-[#131D17] border border-[#E2E8E4] dark:border-[#26362C] rounded-xl overflow-x-auto">
           <table className="w-full text-left border-collapse text-sm">
             <thead>
-              <tr className="border-b border-[#E2E8E4] text-xs text-[#4A5951] bg-[#F7F9F7]">
+              <tr className="border-b border-[#E2E8E4] dark:border-[#26362C] text-xs text-[#4A5951] dark:text-[#9BB0A3] bg-[#F7F9F7] dark:bg-[#101914]">
                 <th className="py-3 px-4 font-medium">Service</th>
                 <th className="py-3 px-4 font-medium">Provider</th>
                 <th className="py-3 px-4 font-medium">Category</th>
@@ -395,11 +395,11 @@ export function AdminConsoleView({
                 <th className="py-3 px-4 font-medium text-right">Moderation</th>
               </tr>
             </thead>
-            <tbody className="divide-y divide-[#E2E8E4]">
+            <tbody className="divide-y divide-[#E2E8E4] dark:divide-[#26362C] text-[#111C16] dark:text-[#EDF5EF]">
               {services.map((svc) => (
-                <tr key={svc.id}>
-                  <td className="py-3 px-4 font-medium text-[#111C16]">{svc.title}</td>
-                  <td className="py-3 px-4 text-xs text-[#4A5951]">{svc.providerName}</td>
+                <tr key={svc.id} className="hover:bg-slate-50/70 dark:hover:bg-[#1A2820]">
+                  <td className="py-3 px-4 font-medium text-[#111C16] dark:text-[#EDF5EF]">{svc.title}</td>
+                  <td className="py-3 px-4 text-xs text-[#4A5951] dark:text-[#9BB0A3]">{svc.providerName}</td>
                   <td className="py-3 px-4 text-xs">{svc.categoryName}</td>
                   <td className="py-3 px-4 font-mono-num text-xs">
                     ₹{svc.price.toLocaleString('en-IN')} / {svc.priceUnit}
@@ -414,7 +414,7 @@ export function AdminConsoleView({
                       onClick={() =>
                         void runAdminAction(svc.id, () => onToggleServiceActive(svc.id, !svc.isActive))
                       }
-                      className="px-3 py-1 text-xs font-medium border border-[#E2E8E4] rounded-md hover:bg-slate-50 cursor-pointer disabled:opacity-50"
+                      className="px-3 py-1 text-xs font-medium border border-[#E2E8E4] dark:border-[#26362C] text-[#111C16] dark:text-[#EDF5EF] rounded-md hover:bg-slate-50 dark:hover:bg-[#1E2E24] cursor-pointer disabled:opacity-50"
                     >
                       {svc.isActive ? 'Suspend' : 'Restore'}
                     </button>
@@ -428,10 +428,10 @@ export function AdminConsoleView({
 
       {/* Tab 4: Booking & Payment Monitor */}
       {tab === 'bookings' && (
-        <div className="bg-white border border-[#E2E8E4] rounded-xl overflow-x-auto">
+        <div className="bg-white dark:bg-[#131D17] border border-[#E2E8E4] dark:border-[#26362C] rounded-xl overflow-x-auto">
           <table className="w-full text-left border-collapse text-sm">
             <thead>
-              <tr className="border-b border-[#E2E8E4] text-xs text-[#4A5951] bg-[#F7F9F7]">
+              <tr className="border-b border-[#E2E8E4] dark:border-[#26362C] text-xs text-[#4A5951] dark:text-[#9BB0A3] bg-[#F7F9F7] dark:bg-[#101914]">
                 <th className="py-3 px-4 font-medium">Service</th>
                 <th className="py-3 px-4 font-medium">Farmer</th>
                 <th className="py-3 px-4 font-medium">Provider</th>
@@ -441,17 +441,17 @@ export function AdminConsoleView({
                 <th className="py-3 px-4 font-medium text-right">Actions</th>
               </tr>
             </thead>
-            <tbody className="divide-y divide-[#E2E8E4]">
+            <tbody className="divide-y divide-[#E2E8E4] dark:divide-[#26362C] text-[#111C16] dark:text-[#EDF5EF]">
               {bookings.length === 0 ? (
                 <tr>
-                  <td colSpan={7} className="py-8 px-4 text-center text-xs text-[#4A5951]">
+                  <td colSpan={7} className="py-8 px-4 text-center text-xs text-[#4A5951] dark:text-[#9BB0A3]">
                     No bookings recorded yet.
                   </td>
                 </tr>
               ) : (
                 bookings.map((b) => (
-                  <tr key={b.id}>
-                    <td className="py-3 px-4 font-medium text-[#111C16]">{b.serviceTitle}</td>
+                  <tr key={b.id} className="hover:bg-slate-50/70 dark:hover:bg-[#1A2820]">
+                    <td className="py-3 px-4 font-medium text-[#111C16] dark:text-[#EDF5EF]">{b.serviceTitle}</td>
                     <td className="py-3 px-4 text-xs">{b.farmerName}</td>
                     <td className="py-3 px-4 text-xs">{b.providerName}</td>
                     <td className="py-3 px-4 font-mono-num text-xs">
@@ -476,7 +476,7 @@ export function AdminConsoleView({
                             type="button"
                             disabled={busyId === b.id}
                             onClick={() => void runAdminAction(b.id, () => onUpdateBookingStatus(b, 'rejected'))}
-                            className="px-2.5 py-1 text-xs font-medium border border-[#E2E8E4] text-red-700 rounded-md hover:bg-red-50 cursor-pointer disabled:opacity-50"
+                            className="px-2.5 py-1 text-xs font-medium border border-[#E2E8E4] dark:border-[#26362C] text-red-700 dark:text-red-400 rounded-md hover:bg-red-50 dark:hover:bg-red-950/40 cursor-pointer disabled:opacity-50"
                           >
                             Decline
                           </button>
@@ -497,7 +497,7 @@ export function AdminConsoleView({
                           type="button"
                           disabled={busyId === b.id}
                           onClick={() => void runAdminAction(b.id, () => onUpdateBookingStatus(b, 'completed'))}
-                          className="px-2.5 py-1 text-xs font-medium bg-[#111C16] text-white rounded-md hover:bg-slate-800 cursor-pointer disabled:opacity-50"
+                          className="px-2.5 py-1 text-xs font-medium bg-[#111C16] dark:bg-emerald-700 text-white rounded-md hover:bg-slate-800 dark:hover:bg-emerald-600 cursor-pointer disabled:opacity-50"
                         >
                           Complete
                         </button>
@@ -515,23 +515,23 @@ export function AdminConsoleView({
       {tab === 'reports' && (
         <div className="space-y-4">
           {reports.length === 0 ? (
-            <div className="bg-white border border-[#E2E8E4] rounded-xl p-10 text-center text-sm text-[#4A5951]">
+            <div className="bg-white dark:bg-[#131D17] border border-[#E2E8E4] dark:border-[#26362C] rounded-xl p-10 text-center text-sm text-[#4A5951] dark:text-[#9BB0A3]">
               No complaints or listing reports filed.
             </div>
           ) : (
             reports.map((rpt) => (
               <div
                 key={rpt.id}
-                className="bg-white border border-[#E2E8E4] rounded-xl p-5 space-y-3"
+                className="bg-white dark:bg-[#131D17] border border-[#E2E8E4] dark:border-[#26362C] rounded-xl p-5 space-y-3"
               >
                 <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
-                  <span className="font-semibold text-[#111C16]">
+                  <span className="font-semibold text-[#111C16] dark:text-[#EDF5EF]">
                     {rpt.targetType.toUpperCase()} · {rpt.targetId}
                   </span>
-                  <span className="uppercase font-medium text-emerald-800">{rpt.status}</span>
+                  <span className="uppercase font-medium text-emerald-800 dark:text-emerald-300">{rpt.status}</span>
                 </div>
-                <p className="text-sm text-[#111C16]">{rpt.reason}</p>
-                <p className="text-xs text-[#4A5951]">Reported by: {rpt.reporterName}</p>
+                <p className="text-sm text-[#111C16] dark:text-[#EDF5EF]">{rpt.reason}</p>
+                <p className="text-xs text-[#4A5951] dark:text-[#9BB0A3]">Reported by: {rpt.reporterName}</p>
 
                 {rpt.status === 'open' ? (
                   <div className="flex flex-col sm:flex-row gap-2 pt-2">
@@ -543,7 +543,7 @@ export function AdminConsoleView({
                         setNoteDrafts((prev) => ({ ...prev, [rpt.id]: e.target.value }))
                       }
                       placeholder="Resolution note..."
-                      className="flex-1 px-3 py-1.5 border border-[#E2E8E4] rounded-lg text-xs"
+                      className="flex-1 px-3 py-1.5 bg-white dark:bg-[#101914] border border-[#E2E8E4] dark:border-[#26362C] rounded-lg text-xs text-[#111C16] dark:text-[#EDF5EF] placeholder:text-slate-400 dark:placeholder:text-slate-500"
                     />
                     <button
                       type="button"
@@ -565,14 +565,14 @@ export function AdminConsoleView({
                           onResolveReport(rpt.id, 'dismissed', noteDrafts[rpt.id] || 'Dismissed'),
                         )
                       }
-                      className="px-3.5 py-1.5 text-xs font-medium border border-[#E2E8E4] rounded-lg hover:bg-slate-50 cursor-pointer disabled:opacity-50"
+                      className="px-3.5 py-1.5 text-xs font-medium border border-[#E2E8E4] dark:border-[#26362C] text-[#111C16] dark:text-[#EDF5EF] rounded-lg hover:bg-slate-50 dark:hover:bg-[#1E2E24] cursor-pointer disabled:opacity-50"
                     >
                       Dismiss
                     </button>
                   </div>
                 ) : (
                   rpt.adminNote && (
-                    <p className="text-xs text-[#4A5951]">Admin note: {rpt.adminNote}</p>
+                    <p className="text-xs text-[#4A5951] dark:text-[#9BB0A3]">Admin note: {rpt.adminNote}</p>
                   )
                 )}
               </div>

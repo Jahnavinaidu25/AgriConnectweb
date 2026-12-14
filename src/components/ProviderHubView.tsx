@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import {
+  AlertCircle,
   BellOff,
   CheckCircle2,
   Edit3,
@@ -22,9 +23,14 @@ import {
 } from 'lucide-react';
 import {
   GENERATED_IMAGE_MAP,
+  INDIA_STATES,
+  KARNATAKA_DISTRICTS,
   LOCATION_HUBS,
   PROVIDER_SERVICE_CATEGORIES,
   TRACTOR_CATEGORIES,
+  isKarnatakaDistrict,
+  normalizeKarnatakaDistrict,
+  normalizeStateName,
 } from '../data/catalog';
 import { EXTRA_TRANSLATIONS } from '../data/extraTranslations';
 import { LANGUAGE_LABELS, TranslationBundle } from '../data/i18n';
@@ -50,10 +56,10 @@ import {
   formatShortAddress,
   getProviderNameForProfile,
 } from '../types/marketplace';
-import { FarmLocationPreviewMap } from './LiveTrackingMap';
+import { FarmLocationPickerMap, FarmLocationPreviewMap } from './LiveTrackingMap';
 import { ServiceImage } from './ServiceImage';
 import { VoiceMicButton } from './VoiceInputControl';
-import { detectDeviceLocation } from '../utils/geolocation';
+import { detectLiveFarmGps, reverseGeocodeCoords } from '../utils/geolocation';
 
 interface ProviderHubViewProps {
   t: TranslationBundle;
@@ -169,12 +175,18 @@ export function ProviderHubView({
   const [pricePerAcre, setPricePerAcre] = useState<string>('');
   const [pricePerDay, setPricePerDay] = useState<string>('');
 
-  const [hubName, setHubName] = useState(LOCATION_HUBS[0].name);
+  const [listingState, setListingState] = useState<string>('Karnataka');
+  const [listingDistrict, setListingDistrict] = useState<string>(LOCATION_HUBS[0].district);
+  const [listingVillage, setListingVillage] = useState<string>('');
   const [selectedListingAddressId, setSelectedListingAddressId] = useState<string>('');
   const [customLat, setCustomLat] = useState<number | null>(null);
   const [customLng, setCustomLng] = useState<number | null>(null);
   const [listingGpsLoading, setListingGpsLoading] = useState(false);
   const [listingGpsMsg, setListingGpsMsg] = useState<string | null>(null);
+  const [listingGpsError, setListingGpsError] = useState<string | null>(null);
+  const [listingGpsConfirmed, setListingGpsConfirmed] = useState(false);
+  const [resolvingListingAddr, setResolvingListingAddr] = useState(false);
+  const [showListingMapPicker, setShowListingMapPicker] = useState(false);
 
   const [imageKey, setImageKey] = useState('tractor_hero');
   const [photoUrls, setPhotoUrls] = useState<string[]>([]);
@@ -289,14 +301,22 @@ export function ProviderHubView({
     setPricePerDay('');
     const defaultAddr = activeAddress ?? providerAddresses[0] ?? null;
     setSelectedListingAddressId(defaultAddr?.id ?? '');
-    setHubName(
-      LOCATION_HUBS.find(
-        (h) => h.district === (defaultAddr?.district || profile?.providerDistrict || profile?.district),
-      )?.name ?? LOCATION_HUBS[0].name,
+    const initDist =
+      defaultAddr?.district || profile?.providerDistrict || profile?.district || LOCATION_HUBS[0].district;
+    const normDist = isKarnatakaDistrict(initDist) ? initDist : normalizeKarnatakaDistrict(initDist);
+    setListingState(!initDist || isKarnatakaDistrict(normDist) ? 'Karnataka' : 'Other');
+    setListingDistrict(isKarnatakaDistrict(normDist) ? normDist : initDist || LOCATION_HUBS[0].district);
+    setListingVillage(
+      defaultAddr
+        ? formatShortAddress(defaultAddr)
+        : profile?.providerLocation || profile?.location || '',
     );
     setCustomLat(defaultAddr ? defaultAddr.lat : null);
     setCustomLng(defaultAddr ? defaultAddr.lng : null);
     setListingGpsMsg(null);
+    setListingGpsError(null);
+    setListingGpsConfirmed(false);
+    setShowListingMapPicker(false);
     setImageKey('tractor_hero');
     setPhotoUrls([]);
     setIsAvailable(true);
@@ -325,14 +345,22 @@ export function ProviderHubView({
     setPricePerDay('');
     const defaultAddr = activeAddress ?? providerAddresses[0] ?? null;
     setSelectedListingAddressId(defaultAddr?.id ?? '');
-    setHubName(
-      LOCATION_HUBS.find(
-        (h) => h.district === (defaultAddr?.district || profile?.providerDistrict || profile?.district),
-      )?.name ?? LOCATION_HUBS[0].name,
+    const initDist =
+      defaultAddr?.district || profile?.providerDistrict || profile?.district || LOCATION_HUBS[0].district;
+    const normDist = isKarnatakaDistrict(initDist) ? initDist : normalizeKarnatakaDistrict(initDist);
+    setListingState(!initDist || isKarnatakaDistrict(normDist) ? 'Karnataka' : 'Other');
+    setListingDistrict(isKarnatakaDistrict(normDist) ? normDist : initDist || LOCATION_HUBS[0].district);
+    setListingVillage(
+      defaultAddr
+        ? formatShortAddress(defaultAddr)
+        : profile?.providerLocation || profile?.location || '',
     );
     setCustomLat(defaultAddr ? defaultAddr.lat : null);
     setCustomLng(defaultAddr ? defaultAddr.lng : null);
     setListingGpsMsg(null);
+    setListingGpsError(null);
+    setListingGpsConfirmed(false);
+    setShowListingMapPicker(false);
     setImageKey(firstCat.imageKey);
     setPhotoUrls([]);
     setIsAvailable(true);
@@ -363,12 +391,18 @@ export function ProviderHubView({
     setPricePerAcre(svc.pricePerAcre ? String(svc.pricePerAcre) : '');
     setPricePerDay(svc.pricePerDay ? String(svc.pricePerDay) : '');
     setSelectedListingAddressId('');
-    setHubName(
-      LOCATION_HUBS.find((h) => h.district === svc.district)?.name ?? LOCATION_HUBS[0].name,
-    );
+    const normDist = isKarnatakaDistrict(svc.district)
+      ? svc.district
+      : normalizeKarnatakaDistrict(svc.district);
+    setListingState(!svc.district || isKarnatakaDistrict(normDist) ? 'Karnataka' : 'Other');
+    setListingDistrict(isKarnatakaDistrict(normDist) ? normDist : svc.district || LOCATION_HUBS[0].district);
+    setListingVillage(svc.location || '');
     setCustomLat(svc.lat);
     setCustomLng(svc.lng);
     setListingGpsMsg(null);
+    setListingGpsError(null);
+    setListingGpsConfirmed(false);
+    setShowListingMapPicker(false);
     setImageKey(svc.imageKey);
     setPhotoUrls(svc.photoUrls ?? []);
     setIsAvailable(svc.isAvailable);
@@ -394,33 +428,78 @@ export function ProviderHubView({
     }
   };
 
+  const mapLiveGpsError = (reason?: string): string => {
+    if (reason === 'denied') return xt.gpsErrorDenied;
+    if (reason === 'timeout') return xt.gpsErrorTimeout;
+    if (reason === 'insecure_context') return xt.gpsErrorInsecure;
+    if (reason === 'unsupported') return xt.gpsErrorUnsupported;
+    return xt.gpsErrorUnavailable;
+  };
+
+  const applyReverseGeocodedListingAddress = async (lat: number, lng: number) => {
+    setResolvingListingAddr(true);
+    try {
+      const addr = await reverseGeocodeCoords(lat, lng);
+      const nextState = normalizeStateName(addr.state);
+      setListingState(INDIA_STATES.includes(nextState) ? nextState : 'Other');
+      if (nextState === 'Karnataka') {
+        const normDist = normalizeKarnatakaDistrict(addr.district);
+        if (isKarnatakaDistrict(normDist)) {
+          setListingDistrict(normDist);
+        }
+      } else if (addr.district) {
+        setListingDistrict(addr.district);
+      }
+      const villageText = [addr.village, addr.taluk, addr.pincode].filter(Boolean).join(', ');
+      if (villageText) {
+        setListingVillage(villageText);
+      } else if (addr.formattedAddress) {
+        setListingVillage(addr.formattedAddress.slice(0, BLUEPRINT_LIMITS.LOCATION_MAX));
+      }
+      setListingGpsError(null);
+      setListingGpsMsg(`${xt.gpsAttachedMsg}: ${lat.toFixed(5)}, ${lng.toFixed(5)}`);
+    } catch {
+      setListingGpsError(xt.reverseGeocodeError);
+      setListingGpsMsg(`${xt.gpsAttachedMsg}: ${lat.toFixed(5)}, ${lng.toFixed(5)}`);
+    } finally {
+      setResolvingListingAddr(false);
+    }
+  };
+
   const handleCaptureListingGps = async () => {
     setListingGpsLoading(true);
-    setListingGpsMsg(xt.gpsDetecting);
-    const chosenAddr = providerAddresses.find((a) => a.id === selectedListingAddressId) ?? null;
-    const fallbackHub =
-      LOCATION_HUBS.find((h) => h.name === hubName) ?? LOCATION_HUBS[0];
-    const result = await detectDeviceLocation({
-      lat: chosenAddr?.lat ?? fallbackHub.lat,
-      lng: chosenAddr?.lng ?? fallbackHub.lng,
-    });
+    setListingGpsError(null);
+    setListingGpsMsg(xt.gpsDetectingAddress);
+    const result = await detectLiveFarmGps();
     setListingGpsLoading(false);
-    if (result.coords) {
-      setCustomLat(result.coords.lat);
-      setCustomLng(result.coords.lng);
-      if (result.source === 'gps') {
-        setListingGpsMsg(
-          `${xt.gpsAttachedMsg}: ${result.coords.lat.toFixed(4)}, ${result.coords.lng.toFixed(4)}`,
-        );
-      } else if (result.source === 'network') {
-        setListingGpsMsg(
-          `${xt.gpsApproximateMsg}${result.cityHint ? ` (${result.cityHint})` : ''}: ${result.coords.lat.toFixed(4)}, ${result.coords.lng.toFixed(4)}`,
-        );
-      } else {
-        setListingGpsMsg(xt.gpsHubFallbackMsg);
-      }
-    } else {
-      setListingGpsMsg(xt.gpsDeniedHint);
+    if (!result.coords) {
+      setListingGpsMsg(null);
+      setListingGpsError(mapLiveGpsError(result.errorReason));
+      return;
+    }
+
+    setSelectedListingAddressId('');
+    setCustomLat(result.coords.lat);
+    setCustomLng(result.coords.lng);
+    setListingGpsConfirmed(false);
+    setShowListingMapPicker(true);
+    await applyReverseGeocodedListingAddress(result.coords.lat, result.coords.lng);
+  };
+
+  const handleListingMapCoordsChange = async (coords: { lat: number; lng: number }) => {
+    setSelectedListingAddressId('');
+    setCustomLat(coords.lat);
+    setCustomLng(coords.lng);
+    setListingGpsConfirmed(false);
+    setListingGpsError(null);
+    await applyReverseGeocodedListingAddress(coords.lat, coords.lng);
+  };
+
+  const handleConfirmListingMapLocation = () => {
+    setListingGpsConfirmed(true);
+    setListingGpsError(null);
+    if (customLat !== null && customLng !== null) {
+      setListingGpsMsg(`${xt.locationConfirmedBadge}: ${customLat.toFixed(5)}, ${customLng.toFixed(5)}`);
     }
   };
 
@@ -432,10 +511,11 @@ export function ProviderHubView({
 
     try {
       const chosenAddr = providerAddresses.find((a) => a.id === selectedListingAddressId) ?? null;
+      const resolvedDistrict =
+        listingDistrict.trim() || chosenAddr?.district || LOCATION_HUBS[0].district;
       const hub =
-        (chosenAddr
-          ? LOCATION_HUBS.find((h) => h.district === chosenAddr.district)
-          : LOCATION_HUBS.find((h) => h.name === hubName)) ?? LOCATION_HUBS[0];
+        LOCATION_HUBS.find((h) => h.district.toLowerCase() === resolvedDistrict.toLowerCase()) ??
+        LOCATION_HUBS[0];
 
       const hrNum = Math.max(0, Number(pricePerHour) || 0);
       const acNum = Math.max(0, Number(pricePerAcre) || 0);
@@ -450,10 +530,12 @@ export function ProviderHubView({
               ? dayNum
               : Math.max(1, Number(primaryPrice) || hrNum || acNum || dayNum || 500);
 
-      const resolvedLocation = chosenAddr
-        ? formatShortAddress(chosenAddr).slice(0, BLUEPRINT_LIMITS.LOCATION_MAX)
-        : hub.name;
-      const resolvedDistrict = chosenAddr ? chosenAddr.district : hub.district;
+      const resolvedLocation =
+        listingVillage.trim().slice(0, BLUEPRINT_LIMITS.LOCATION_MAX) ||
+        (chosenAddr
+          ? formatShortAddress(chosenAddr).slice(0, BLUEPRINT_LIMITS.LOCATION_MAX)
+          : '') ||
+        resolvedDistrict;
       const resolvedLat = customLat ?? chosenAddr?.lat ?? hub.lat;
       const resolvedLng = customLng ?? chosenAddr?.lng ?? hub.lng;
 
@@ -608,15 +690,15 @@ export function ProviderHubView({
     const fallback = getCoordsForBooking(b);
 
     try {
-      const geo = await detectDeviceLocation({
-        lat: fallback.providerLat,
-        lng: fallback.providerLng,
-      });
-      const coords = geo.coords ?? { lat: fallback.providerLat, lng: fallback.providerLng };
+      const geo = await detectLiveFarmGps();
+      if (!geo.coords) {
+        setBookingActionError(mapLiveGpsError(geo.errorReason));
+        return;
+      }
       await upsertProviderTracking({
         booking: b,
-        providerLat: coords.lat,
-        providerLng: coords.lng,
+        providerLat: geo.coords.lat,
+        providerLng: geo.coords.lng,
         farmerLat: fallback.farmerLat,
         farmerLng: fallback.farmerLng,
         sharingActive: true,
@@ -702,12 +784,14 @@ export function ProviderHubView({
     return (
       <div
         key={svc.id}
-        className={`bg-white border rounded-xl overflow-hidden flex flex-col justify-between ${
-          svc.isDisabled ? 'border-amber-300 opacity-85' : 'border-[#E2E8E4]'
+        className={`bg-white dark:bg-[#131D17] border rounded-xl overflow-hidden flex flex-col justify-between transition-colors ${
+          svc.isDisabled
+            ? 'border-amber-300 dark:border-amber-700/60 opacity-85'
+            : 'border-[#E2E8E4] dark:border-[#26362C]'
         }`}
       >
         <div>
-          <div className="aspect-[16/10] bg-slate-100 relative">
+          <div className="aspect-[16/10] bg-slate-100 dark:bg-[#101914] relative">
             <ServiceImage
               imageKey={svc.imageKey}
               photoUrls={svc.photoUrls}
@@ -716,7 +800,7 @@ export function ProviderHubView({
               categoryId={svc.categoryId}
             />
             {svc.isDisabled && (
-              <span className="absolute top-2.5 left-2.5 px-2.5 py-1 bg-amber-100 border border-amber-300 text-amber-950 rounded-md text-[11px] font-bold">
+              <span className="absolute top-2.5 left-2.5 px-2.5 py-1 bg-amber-100 dark:bg-amber-950/90 border border-amber-300 dark:border-amber-700 text-amber-950 dark:text-amber-100 rounded-md text-[11px] font-bold">
                 {xt.disabledBadge}
               </span>
             )}
@@ -728,26 +812,28 @@ export function ProviderHubView({
           </div>
 
           <div className="p-4 space-y-1.5">
-            <div className="text-xs text-[#4A5951]">
+            <div className="text-xs text-[#4A5951] dark:text-[#9BB0A3]">
               {svc.tractorCategory || svc.categoryName} · {svc.location}, {svc.district}
             </div>
-            <h3 className="text-base font-bold text-[#111C16]">{svc.title}</h3>
-            {svc.brand && <div className="text-xs font-medium text-emerald-800">{svc.brand}</div>}
-            <div className="font-mono-num text-sm font-bold text-[#111C16]">
+            <h3 className="text-base font-bold text-[#111C16] dark:text-[#EDF5EF]">{svc.title}</h3>
+            {svc.brand && (
+              <div className="text-xs font-medium text-emerald-800 dark:text-emerald-300">{svc.brand}</div>
+            )}
+            <div className="font-mono-num text-sm font-bold text-[#111C16] dark:text-[#EDF5EF]">
               ₹{svc.price.toLocaleString('en-IN')} / {unitLabel}
             </div>
-            <div className="flex flex-wrap gap-1.5 text-[11px] font-mono-num text-[#4A5951]">
+            <div className="flex flex-wrap gap-1.5 text-[11px] font-mono-num text-[#4A5951] dark:text-[#9BB0A3]">
               {svc.pricePerHour ? <span>₹{svc.pricePerHour}/hr</span> : null}
               {svc.pricePerAcre ? <span>₹{svc.pricePerAcre}/acre</span> : null}
               {svc.pricePerDay ? <span>₹{svc.pricePerDay}/day</span> : null}
             </div>
             {svc.equipmentDetails && (
-              <p className="text-xs text-[#4A5951] line-clamp-2">{svc.equipmentDetails}</p>
+              <p className="text-xs text-[#4A5951] dark:text-[#9BB0A3] line-clamp-2">{svc.equipmentDetails}</p>
             )}
           </div>
         </div>
 
-        <div className="px-4 py-3 border-t border-[#E2E8E4] flex flex-wrap items-center justify-between gap-2">
+        <div className="px-4 py-3 border-t border-[#E2E8E4] dark:border-[#26362C] flex flex-wrap items-center justify-between gap-2">
           <div className="flex items-center gap-1.5">
             <button
               type="button"
@@ -755,8 +841,8 @@ export function ProviderHubView({
               onClick={() => void handleListingToggleAvailable(svc)}
               className={`px-2.5 py-1.5 text-xs font-medium rounded-lg border cursor-pointer disabled:opacity-50 ${
                 svc.isAvailable
-                  ? 'border-emerald-700/30 bg-emerald-50 text-emerald-900'
-                  : 'border-[#E2E8E4] bg-slate-50 text-[#4A5951]'
+                  ? 'border-emerald-700/30 dark:border-emerald-700/50 bg-emerald-50 dark:bg-emerald-950/60 text-emerald-900 dark:text-emerald-200'
+                  : 'border-[#E2E8E4] dark:border-[#26362C] bg-slate-50 dark:bg-[#101914] text-[#4A5951] dark:text-[#9BB0A3]'
               }`}
             >
               {svc.isAvailable ? t.providerView.availableStatus : t.providerView.busyStatus}
@@ -766,16 +852,16 @@ export function ProviderHubView({
               type="button"
               disabled={isBusySvc}
               onClick={() => void handleListingToggleDisabled(svc)}
-              className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium border border-[#E2E8E4] rounded-lg text-[#4A5951] hover:text-[#111C16] cursor-pointer disabled:opacity-50"
+              className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium border border-[#E2E8E4] dark:border-[#26362C] rounded-lg text-[#4A5951] dark:text-[#9BB0A3] hover:text-[#111C16] dark:hover:text-[#EDF5EF] cursor-pointer disabled:opacity-50"
             >
               {svc.isDisabled ? (
                 <>
-                  <PlayCircle className="w-3.5 h-3.5 text-emerald-700" />
+                  <PlayCircle className="w-3.5 h-3.5 text-emerald-700 dark:text-emerald-400" />
                   <span>{xt.enableListingBtn}</span>
                 </>
               ) : (
                 <>
-                  <PauseCircle className="w-3.5 h-3.5 text-amber-700" />
+                  <PauseCircle className="w-3.5 h-3.5 text-amber-700 dark:text-amber-400" />
                   <span>{xt.disableListingBtn}</span>
                 </>
               )}
@@ -788,7 +874,7 @@ export function ProviderHubView({
               disabled={isBusySvc}
               onClick={() => openEditListing(svc)}
               aria-label="Edit listing"
-              className="p-2 text-[#4A5951] hover:text-[#111C16] border border-[#E2E8E4] rounded-lg cursor-pointer disabled:opacity-50"
+              className="p-2 text-[#4A5951] dark:text-[#9BB0A3] hover:text-[#111C16] dark:hover:text-[#EDF5EF] border border-[#E2E8E4] dark:border-[#26362C] rounded-lg cursor-pointer disabled:opacity-50"
             >
               <Edit3 className="w-3.5 h-3.5" />
             </button>
@@ -797,7 +883,7 @@ export function ProviderHubView({
               disabled={isBusySvc}
               onClick={() => void handleListingDelete(svc)}
               aria-label="Delete listing"
-              className="p-2 text-red-700 hover:bg-red-50 border border-[#E2E8E4] rounded-lg cursor-pointer disabled:opacity-50"
+              className="p-2 text-red-700 dark:text-red-400 hover:bg-red-50 dark:hover:bg-red-950/50 border border-[#E2E8E4] dark:border-[#26362C] rounded-lg cursor-pointer disabled:opacity-50"
             >
               <Trash2 className="w-3.5 h-3.5" />
             </button>
@@ -810,24 +896,24 @@ export function ProviderHubView({
   return (
     <div className="max-w-[1280px] mx-auto px-4 sm:px-6 py-8 space-y-6">
       {/* Provider Header — STRICTLY uses Provider Name / Business Name (Module 2) */}
-      <div className="bg-white border border-[#E2E8E4] rounded-xl p-6 space-y-4">
+      <div className="bg-white dark:bg-[#131D17] border border-[#E2E8E4] dark:border-[#26362C] rounded-xl p-6 space-y-4 transition-colors">
         <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-6">
           <div>
-            <div className="text-xs font-semibold text-emerald-800">
+            <div className="text-xs font-semibold text-emerald-800 dark:text-emerald-300">
               {t.marketplace.welcomeBack}, {providerDisplay} · {t.providerView.hubLabel}
             </div>
-            <h1 className="text-2xl font-bold text-[#111C16] mt-1">{providerHeading}</h1>
-            <p className="text-sm text-[#4A5951] mt-1">{t.providerView.subtitle}</p>
+            <h1 className="text-2xl font-bold text-[#111C16] dark:text-[#EDF5EF] mt-1">{providerHeading}</h1>
+            <p className="text-sm text-[#4A5951] dark:text-[#9BB0A3] mt-1">{t.providerView.subtitle}</p>
           </div>
 
           <div className="flex flex-wrap items-center gap-2.5 shrink-0">
-            <label className="flex items-center gap-2 bg-[#F7F9F7] border border-[#E2E8E4] rounded-lg px-3 py-2 text-sm">
-              <Globe className="w-4 h-4 text-emerald-700 shrink-0" />
+            <label className="flex items-center gap-2 bg-[#F7F9F7] dark:bg-[#101914] border border-[#E2E8E4] dark:border-[#26362C] rounded-lg px-3 py-2 text-sm">
+              <Globe className="w-4 h-4 text-emerald-700 dark:text-emerald-400 shrink-0" />
               <select
                 aria-label="Select provider dashboard language"
                 value={language}
                 onChange={(e) => onChangeLanguage(e.target.value as PreferredLanguage)}
-                className="bg-transparent text-[#111C16] font-medium focus:outline-none cursor-pointer"
+                className="bg-transparent text-[#111C16] dark:text-[#EDF5EF] font-medium focus:outline-none cursor-pointer"
               >
                 {(Object.keys(LANGUAGE_LABELS) as PreferredLanguage[]).map((langKey) => (
                   <option key={langKey} value={langKey}>
@@ -839,7 +925,7 @@ export function ProviderHubView({
             <button
               type="button"
               onClick={onOpenProfileModal}
-              className="px-4 py-2 text-sm font-medium bg-white border border-[#E2E8E4] text-[#111C16] rounded-lg hover:bg-slate-50 cursor-pointer"
+              className="px-4 py-2 text-sm font-medium bg-white dark:bg-[#101914] border border-[#E2E8E4] dark:border-[#26362C] text-[#111C16] dark:text-[#EDF5EF] rounded-lg hover:bg-slate-50 dark:hover:bg-[#1E2E24] cursor-pointer"
             >
               {t.providerView.editProfile}
             </button>
@@ -854,7 +940,7 @@ export function ProviderHubView({
             <button
               type="button"
               onClick={openAddServiceForm}
-              className="inline-flex items-center gap-1.5 px-4 py-2 text-sm font-medium bg-[#111C16] text-white rounded-lg hover:bg-slate-800 cursor-pointer"
+              className="inline-flex items-center gap-1.5 px-4 py-2 text-sm font-medium bg-[#111C16] dark:bg-emerald-700 text-white rounded-lg hover:bg-slate-800 dark:hover:bg-emerald-600 cursor-pointer"
             >
               <Plus className="w-4 h-4" />
               <span>{xt.addNewServiceBtn}</span>
@@ -863,16 +949,16 @@ export function ProviderHubView({
         </div>
 
         {/* Zepto-style Service Base Address Bar */}
-        <div className="bg-[#F7F9F7] border border-[#E2E8E4] rounded-xl p-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+        <div className="bg-[#F7F9F7] dark:bg-[#101914] border border-[#E2E8E4] dark:border-[#26362C] rounded-xl p-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
           <div className="flex items-start gap-2.5">
-            <MapPin className="w-4 h-4 text-emerald-700 mt-0.5 shrink-0" />
+            <MapPin className="w-4 h-4 text-emerald-700 dark:text-emerald-400 mt-0.5 shrink-0" />
             <div>
-              <div className="text-xs font-bold text-[#111C16]">
+              <div className="text-xs font-bold text-[#111C16] dark:text-[#EDF5EF]">
                 {activeAddress
                   ? `${xt.addressBookTitleProvider}: ${activeAddress.label}`
                   : xt.addressBookTitleProvider}
               </div>
-              <p className="text-xs text-[#4A5951] mt-0.5">
+              <p className="text-xs text-[#4A5951] dark:text-[#9BB0A3] mt-0.5">
                 {activeAddress
                   ? formatSavedAddress(activeAddress)
                   : profile?.location
@@ -885,7 +971,7 @@ export function ProviderHubView({
           <button
             type="button"
             onClick={() => onOpenAddressBook('list')}
-            className="px-3.5 py-2 text-xs font-semibold bg-white border border-emerald-700/30 text-emerald-900 rounded-lg hover:bg-emerald-50 whitespace-nowrap shrink-0 cursor-pointer"
+            className="px-3.5 py-2 text-xs font-semibold bg-white dark:bg-[#131D17] border border-emerald-700/30 dark:border-emerald-700/50 text-emerald-900 dark:text-emerald-200 rounded-lg hover:bg-emerald-50 dark:hover:bg-[#1E2E24] whitespace-nowrap shrink-0 cursor-pointer"
           >
             {xt.changeAddressBtn}
           </button>
@@ -894,10 +980,10 @@ export function ProviderHubView({
 
       {/* Showcase Demo Prompt when provider dashboard is empty */}
       {myServices.length === 0 && incomingBookings.length === 0 && onLoadDemoData && (
-        <div className="bg-emerald-50 border border-emerald-700/30 rounded-xl p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+        <div className="bg-emerald-50 dark:bg-emerald-950/60 border border-emerald-700/30 dark:border-emerald-700/50 rounded-xl p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
           <div>
-            <div className="text-sm font-bold text-emerald-950">{xt.quickDemoTitle}</div>
-            <p className="text-xs text-emerald-900 mt-0.5">{xt.quickDemoHint}</p>
+            <div className="text-sm font-bold text-emerald-950 dark:text-emerald-100">{xt.quickDemoTitle}</div>
+            <p className="text-xs text-emerald-900 dark:text-emerald-300 mt-0.5">{xt.quickDemoHint}</p>
           </div>
           <button
             type="button"
@@ -913,41 +999,41 @@ export function ProviderHubView({
 
       {/* KPI Strip */}
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
-        <div className="bg-white border border-[#E2E8E4] rounded-xl p-5">
-          <div className="text-xs text-[#4A5951]">{xt.myEquipmentTab}</div>
-          <div className="font-mono-num text-2xl font-bold text-[#111C16] mt-1">
+        <div className="bg-white dark:bg-[#131D17] border border-[#E2E8E4] dark:border-[#26362C] rounded-xl p-5">
+          <div className="text-xs text-[#4A5951] dark:text-[#9BB0A3]">{xt.myEquipmentTab}</div>
+          <div className="font-mono-num text-2xl font-bold text-[#111C16] dark:text-[#EDF5EF] mt-1">
             {myEquipment.length}
           </div>
         </div>
-        <div className="bg-white border border-[#E2E8E4] rounded-xl p-5">
-          <div className="text-xs text-[#4A5951]">{xt.myServicesTab}</div>
-          <div className="font-mono-num text-2xl font-bold text-[#111C16] mt-1">
+        <div className="bg-white dark:bg-[#131D17] border border-[#E2E8E4] dark:border-[#26362C] rounded-xl p-5">
+          <div className="text-xs text-[#4A5951] dark:text-[#9BB0A3]">{xt.myServicesTab}</div>
+          <div className="font-mono-num text-2xl font-bold text-[#111C16] dark:text-[#EDF5EF] mt-1">
             {myAgriServices.length}
           </div>
         </div>
-        <div className="bg-white border border-[#E2E8E4] rounded-xl p-5">
-          <div className="text-xs text-[#4A5951]">{t.providerView.pendingRequests}</div>
-          <div className="font-mono-num text-2xl font-bold text-amber-700 mt-1">
+        <div className="bg-white dark:bg-[#131D17] border border-[#E2E8E4] dark:border-[#26362C] rounded-xl p-5">
+          <div className="text-xs text-[#4A5951] dark:text-[#9BB0A3]">{t.providerView.pendingRequests}</div>
+          <div className="font-mono-num text-2xl font-bold text-amber-700 dark:text-amber-400 mt-1">
             {bookingCounts.pending}
           </div>
         </div>
-        <div className="bg-white border border-[#E2E8E4] rounded-xl p-5">
-          <div className="text-xs text-[#4A5951]">{t.providerView.completedEarnings}</div>
-          <div className="font-mono-num text-2xl font-bold text-emerald-700 mt-1">
+        <div className="bg-white dark:bg-[#131D17] border border-[#E2E8E4] dark:border-[#26362C] rounded-xl p-5">
+          <div className="text-xs text-[#4A5951] dark:text-[#9BB0A3]">{t.providerView.completedEarnings}</div>
+          <div className="font-mono-num text-2xl font-bold text-emerald-700 dark:text-emerald-400 mt-1">
             ₹{totalEarnings.toLocaleString('en-IN')}
           </div>
         </div>
       </div>
 
       {/* Main Provider Section Tabs */}
-      <div className="flex flex-wrap items-center gap-2 border-b border-[#E2E8E4] pb-3">
+      <div className="flex flex-wrap items-center gap-2 border-b border-[#E2E8E4] dark:border-[#26362C] pb-3">
         <button
           type="button"
           onClick={() => setActiveTab('requests')}
           className={`px-4 py-2 text-sm font-semibold rounded-lg cursor-pointer ${
             activeTab === 'requests'
               ? 'bg-emerald-700 text-white'
-              : 'bg-white border border-[#E2E8E4] text-[#4A5951] hover:text-[#111C16]'
+              : 'bg-white dark:bg-[#131D17] border border-[#E2E8E4] dark:border-[#26362C] text-[#4A5951] dark:text-[#9BB0A3] hover:text-[#111C16] dark:hover:text-[#EDF5EF]'
           }`}
         >
           {xt.requestsTab} ({bookingCounts.pending} {xt.tabNewRequests})
@@ -958,7 +1044,7 @@ export function ProviderHubView({
           className={`inline-flex items-center gap-1.5 px-4 py-2 text-sm font-semibold rounded-lg cursor-pointer ${
             activeTab === 'equipment'
               ? 'bg-emerald-700 text-white'
-              : 'bg-white border border-[#E2E8E4] text-[#4A5951] hover:text-[#111C16]'
+              : 'bg-white dark:bg-[#131D17] border border-[#E2E8E4] dark:border-[#26362C] text-[#4A5951] dark:text-[#9BB0A3] hover:text-[#111C16] dark:hover:text-[#EDF5EF]'
           }`}
         >
           <Tractor className="w-4 h-4" />
@@ -972,7 +1058,7 @@ export function ProviderHubView({
           className={`inline-flex items-center gap-1.5 px-4 py-2 text-sm font-semibold rounded-lg cursor-pointer ${
             activeTab === 'services'
               ? 'bg-emerald-700 text-white'
-              : 'bg-white border border-[#E2E8E4] text-[#4A5951] hover:text-[#111C16]'
+              : 'bg-white dark:bg-[#131D17] border border-[#E2E8E4] dark:border-[#26362C] text-[#4A5951] dark:text-[#9BB0A3] hover:text-[#111C16] dark:hover:text-[#EDF5EF]'
           }`}
         >
           <Wrench className="w-4 h-4" />
@@ -994,7 +1080,7 @@ export function ProviderHubView({
                 className={`px-3.5 py-2 text-xs font-semibold rounded-lg border cursor-pointer ${
                   bookingStatusFilter === st.key
                     ? 'bg-emerald-700 text-white border-emerald-700'
-                    : 'bg-white text-[#4A5951] border-[#E2E8E4] hover:text-[#111C16]'
+                    : 'bg-white dark:bg-[#131D17] text-[#4A5951] dark:text-[#9BB0A3] border-[#E2E8E4] dark:border-[#26362C] hover:text-[#111C16] dark:hover:text-[#EDF5EF]'
                 }`}
               >
                 {st.label} ({bookingCounts[st.key]})
@@ -1003,18 +1089,18 @@ export function ProviderHubView({
           </div>
 
           {bookingActionBanner && (
-            <div className="p-3 bg-emerald-50 border border-emerald-700/30 rounded-xl text-xs font-medium text-emerald-900">
+            <div className="p-3 bg-emerald-50 dark:bg-emerald-950/60 border border-emerald-700/30 dark:border-emerald-700/50 rounded-xl text-xs font-medium text-emerald-900 dark:text-emerald-200">
               {bookingActionBanner}
             </div>
           )}
           {bookingActionError && (
-            <div className="p-3 bg-red-50 border border-red-200 rounded-xl text-xs font-medium text-red-800">
+            <div className="p-3 bg-red-50 dark:bg-red-950/60 border border-red-200 dark:border-red-800 rounded-xl text-xs font-medium text-red-800 dark:text-red-200">
               {bookingActionError}
             </div>
           )}
 
           {filteredBookings.length === 0 ? (
-            <div className="bg-white border border-[#E2E8E4] rounded-xl p-10 text-center text-sm text-[#4A5951]">
+            <div className="bg-white dark:bg-[#131D17] border border-[#E2E8E4] dark:border-[#26362C] rounded-xl p-10 text-center text-sm text-[#4A5951] dark:text-[#9BB0A3]">
               {bookingStatusFilter === 'pending'
                 ? t.providerView.noActiveRequests
                 : t.providerView.noCompletedJobs}
@@ -1032,12 +1118,12 @@ export function ProviderHubView({
                 return (
                   <div
                     key={b.id}
-                    className="bg-white border border-[#E2E8E4] rounded-xl p-5 space-y-4"
+                    className="bg-white dark:bg-[#131D17] border border-[#E2E8E4] dark:border-[#26362C] rounded-xl p-5 space-y-4"
                   >
                     <div className="flex flex-col lg:flex-row lg:items-start justify-between gap-4">
                       <div className="space-y-1.5">
                         <div className="flex flex-wrap items-center gap-2 text-xs">
-                          <span className="font-semibold text-emerald-800">
+                          <span className="font-semibold text-emerald-800 dark:text-emerald-300">
                             {b.status === 'pending'
                               ? t.bookingsView.statusPending
                               : b.status === 'accepted'
@@ -1050,8 +1136,8 @@ export function ProviderHubView({
                                       ? t.bookingsView.statusRejected
                                       : t.bookingsView.statusCancelled}
                           </span>
-                          <span>·</span>
-                          <span className="text-[#4A5951]">
+                          <span className="text-[#4A5951] dark:text-[#9BB0A3]">·</span>
+                          <span className="text-[#4A5951] dark:text-[#9BB0A3]">
                             {b.categoryName}
                             {b.serviceType &&
                             b.serviceType !== 'other' &&
@@ -1059,14 +1145,14 @@ export function ProviderHubView({
                               ? ` (${b.serviceType})`
                               : ''}
                           </span>
-                          <span>·</span>
-                          <span className="font-mono-num text-[#4A5951]">
+                          <span className="text-[#4A5951] dark:text-[#9BB0A3]">·</span>
+                          <span className="font-mono-num text-[#4A5951] dark:text-[#9BB0A3]">
                             {xt.bookingIdLabel}: {b.id}
                           </span>
                         </div>
-                        <h3 className="text-base font-bold text-[#111C16]">{b.serviceTitle}</h3>
+                        <h3 className="text-base font-bold text-[#111C16] dark:text-[#EDF5EF]">{b.serviceTitle}</h3>
                         {b.equipmentDetails && (
-                          <p className="text-xs text-[#4A5951]">{b.equipmentDetails}</p>
+                          <p className="text-xs text-[#4A5951] dark:text-[#9BB0A3]">{b.equipmentDetails}</p>
                         )}
                         {(() => {
                           const detailEntries = formatBookingDetailsEntries(b);
@@ -1076,23 +1162,23 @@ export function ProviderHubView({
                               {detailEntries.map((entry) => (
                                 <span
                                   key={entry.label}
-                                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md bg-emerald-50 border border-emerald-700/20 text-[11px] text-emerald-950"
+                                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md bg-emerald-50 dark:bg-emerald-950/60 border border-emerald-700/20 dark:border-emerald-700/40 text-[11px] text-emerald-950 dark:text-emerald-100"
                                 >
-                                  <span className="text-[#4A5951]">{entry.label}:</span>
+                                  <span className="text-[#4A5951] dark:text-[#9BB0A3]">{entry.label}:</span>
                                   <strong className="font-semibold">{entry.value}</strong>
                                 </span>
                               ))}
                             </div>
                           );
                         })()}
-                        <div className="text-xs text-[#4A5951] flex flex-wrap gap-x-4 gap-y-1.5 pt-1">
+                        <div className="text-xs text-[#4A5951] dark:text-[#9BB0A3] flex flex-wrap gap-x-4 gap-y-1.5 pt-1">
                           <span className="inline-flex items-center gap-1.5">
                             {t.providerView.farmerLabel}:{' '}
-                            <strong className="text-[#111C16]">{b.farmerName}</strong>
+                            <strong className="text-[#111C16] dark:text-[#EDF5EF]">{b.farmerName}</strong>
                             {b.farmerPhone && b.farmerPhone !== 'Not provided' && (
                               <a
                                 href={`tel:${b.farmerPhone.replace(/\s+/g, '')}`}
-                                className="inline-flex items-center gap-1 text-emerald-800 font-semibold hover:underline"
+                                className="inline-flex items-center gap-1 text-emerald-800 dark:text-emerald-300 font-semibold hover:underline"
                               >
                                 <Phone className="w-3 h-3" />
                                 <span className="font-mono-num">{b.farmerPhone}</span>
@@ -1101,21 +1187,21 @@ export function ProviderHubView({
                           </span>
                           <span>
                             {t.providerView.dateLabel}:{' '}
-                            <strong className="font-mono-num text-[#111C16]">
+                            <strong className="font-mono-num text-[#111C16] dark:text-[#EDF5EF]">
                               {b.scheduledDate}
                             </strong>{' '}
                             ({b.scheduledTime})
                           </span>
                           <span className="inline-flex items-center gap-1">
-                            <MapPin className="w-3.5 h-3.5 text-emerald-700" />
+                            <MapPin className="w-3.5 h-3.5 text-emerald-700 dark:text-emerald-400" />
                             <span>{b.serviceLocation}</span>
                             {coords.hasExactFarmerGps ? (
-                              <span className="inline-flex items-center gap-1 font-mono-num text-emerald-800">
+                              <span className="inline-flex items-center gap-1 font-mono-num text-emerald-800 dark:text-emerald-300">
                                 <ShieldCheck className="w-3 h-3" />
                                 ({coords.farmerLat.toFixed(4)}, {coords.farmerLng.toFixed(4)})
                               </span>
                             ) : (
-                              <span className="inline-flex items-center gap-1 text-[#4A5951]">
+                              <span className="inline-flex items-center gap-1 text-[#4A5951] dark:text-[#9BB0A3]">
                                 <Lock className="w-3 h-3" />
                                 (GPS kept private)
                               </span>
@@ -1123,12 +1209,12 @@ export function ProviderHubView({
                           </span>
                         </div>
                         {b.notes && (
-                          <p className="text-xs text-[#4A5951] italic">
+                          <p className="text-xs text-[#4A5951] dark:text-[#9BB0A3] italic">
                             {t.providerView.noteLabel}: {b.notes}
                           </p>
                         )}
                         {b.rejectionReason && (
-                          <p className="text-xs font-medium text-red-700">
+                          <p className="text-xs font-medium text-red-700 dark:text-red-400">
                             {xt.rejectedReasonPrefix}: {b.rejectionReason}
                           </p>
                         )}
@@ -1136,10 +1222,10 @@ export function ProviderHubView({
 
                       <div className="flex flex-wrap items-center gap-3 shrink-0">
                         <div className="text-left lg:text-right">
-                          <div className="font-mono-num text-base font-bold text-[#111C16]">
+                          <div className="font-mono-num text-base font-bold text-[#111C16] dark:text-[#EDF5EF]">
                             ₹{b.totalAmount.toLocaleString('en-IN')}
                           </div>
-                          <div className="text-xs text-[#4A5951] tabular-nums">
+                          <div className="text-xs text-[#4A5951] dark:text-[#9BB0A3] tabular-nums">
                             {b.quantity} {unitLabel} ·{' '}
                             {b.paymentStatus === 'paid_test'
                               ? t.providerView.prepaidLabel
@@ -1158,7 +1244,7 @@ export function ProviderHubView({
                                 setRejectTarget(b);
                                 setRejectReason('');
                               }}
-                              className="px-3.5 py-2 text-xs font-medium border border-[#E2E8E4] text-red-700 rounded-lg hover:bg-red-50 cursor-pointer"
+                              className="px-3.5 py-2 text-xs font-medium border border-[#E2E8E4] dark:border-[#26362C] text-red-700 dark:text-red-400 rounded-lg hover:bg-red-50 dark:hover:bg-red-950/50 cursor-pointer"
                             >
                               {t.providerView.reject}
                             </button>
@@ -1189,7 +1275,7 @@ export function ProviderHubView({
                             type="button"
                             disabled={busyBookingId === b.id}
                             onClick={() => handleBookingAction(b, 'completed')}
-                            className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold bg-[#111C16] text-white rounded-lg hover:bg-slate-800 cursor-pointer"
+                            className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold bg-[#111C16] dark:bg-emerald-700 text-white rounded-lg hover:bg-slate-800 dark:hover:bg-emerald-600 cursor-pointer"
                           >
                             <CheckCircle2 className="w-3.5 h-3.5" />
                             <span>{t.providerView.markCompleted}</span>
@@ -1200,7 +1286,7 @@ export function ProviderHubView({
 
                     {/* Farm Location Map & External Navigation Link (Permission-Gated GPS) */}
                     {b.status !== 'cancelled' && b.status !== 'rejected' && (
-                      <div className="pt-3 border-t border-[#E2E8E4] space-y-3">
+                      <div className="pt-3 border-t border-[#E2E8E4] dark:border-[#26362C] space-y-3">
                         <div className="flex flex-wrap items-center justify-between gap-2">
                           {coords.hasExactFarmerGps ? (
                             <button
@@ -1211,16 +1297,16 @@ export function ProviderHubView({
                                   [b.id]: !isMapExpanded,
                                 }))
                               }
-                              className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#111C16] hover:underline cursor-pointer"
+                              className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#111C16] dark:text-[#EDF5EF] hover:underline cursor-pointer"
                             >
-                              <MapPin className="w-3.5 h-3.5 text-emerald-700" />
+                              <MapPin className="w-3.5 h-3.5 text-emerald-700 dark:text-emerald-400" />
                               <span>
                                 {isMapExpanded ? t.mapTracking.hideMap : t.providerView.locationLabel}
                               </span>
                             </button>
                           ) : (
-                            <span className="inline-flex items-center gap-1.5 text-xs text-[#4A5951]">
-                              <Lock className="w-3.5 h-3.5 text-[#4A5951]" />
+                            <span className="inline-flex items-center gap-1.5 text-xs text-[#4A5951] dark:text-[#9BB0A3]">
+                              <Lock className="w-3.5 h-3.5 text-[#4A5951] dark:text-[#9BB0A3]" />
                               <span>
                                 Farmer shared village/land address only (GPS coordinates private)
                               </span>
@@ -1233,9 +1319,9 @@ export function ProviderHubView({
                                 href={`https://www.google.com/maps/dir/?api=1&destination=${coords.farmerLat},${coords.farmerLng}`}
                                 target="_blank"
                                 rel="noopener noreferrer"
-                                className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold bg-white border border-emerald-700/30 text-emerald-900 rounded-lg hover:bg-emerald-50"
+                                className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold bg-white dark:bg-[#101914] border border-emerald-700/30 dark:border-emerald-700/50 text-emerald-900 dark:text-emerald-200 rounded-lg hover:bg-emerald-50 dark:hover:bg-[#1E2E24]"
                               >
-                                <Navigation className="w-3.5 h-3.5 text-emerald-700" />
+                                <Navigation className="w-3.5 h-3.5 text-emerald-700 dark:text-emerald-400" />
                                 <span>{xt.navigateOnMap}</span>
                                 <ExternalLink className="w-3 h-3" />
                               </a>
@@ -1250,7 +1336,7 @@ export function ProviderHubView({
                                 }
                                 className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-lg disabled:opacity-50 cursor-pointer ${
                                   isSharing
-                                    ? 'bg-emerald-50 border border-emerald-700/40 text-emerald-900'
+                                    ? 'bg-emerald-50 dark:bg-emerald-950/60 border border-emerald-700/40 dark:border-emerald-700/60 text-emerald-900 dark:text-emerald-200'
                                     : 'bg-emerald-700 text-white hover:bg-emerald-800'
                                 }`}
                               >
@@ -1288,7 +1374,7 @@ export function ProviderHubView({
       {activeTab === 'equipment' && (
         <section className="space-y-4">
           <div className="flex items-center justify-between">
-            <h2 className="text-lg font-semibold text-[#111C16]">
+            <h2 className="text-lg font-semibold text-[#111C16] dark:text-[#EDF5EF]">
               {xt.myEquipmentTab} ({myEquipment.length})
             </h2>
             <button
@@ -1302,9 +1388,9 @@ export function ProviderHubView({
           </div>
 
           {myEquipment.length === 0 ? (
-            <div className="bg-white border border-[#E2E8E4] rounded-xl p-10 text-center space-y-2">
-              <p className="text-sm font-semibold text-[#111C16]">{t.providerView.noServicesYet}</p>
-              <p className="text-xs text-[#4A5951]">{t.providerView.noServicesHint}</p>
+            <div className="bg-white dark:bg-[#131D17] border border-[#E2E8E4] dark:border-[#26362C] rounded-xl p-10 text-center space-y-2">
+              <p className="text-sm font-semibold text-[#111C16] dark:text-[#EDF5EF]">{t.providerView.noServicesYet}</p>
+              <p className="text-xs text-[#4A5951] dark:text-[#9BB0A3]">{t.providerView.noServicesHint}</p>
             </div>
           ) : (
             <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
@@ -1318,7 +1404,7 @@ export function ProviderHubView({
       {activeTab === 'services' && (
         <section className="space-y-4">
           <div className="flex items-center justify-between">
-            <h2 className="text-lg font-semibold text-[#111C16]">
+            <h2 className="text-lg font-semibold text-[#111C16] dark:text-[#EDF5EF]">
               {xt.myServicesTab} ({myAgriServices.length})
             </h2>
             <button
@@ -1332,9 +1418,9 @@ export function ProviderHubView({
           </div>
 
           {myAgriServices.length === 0 ? (
-            <div className="bg-white border border-[#E2E8E4] rounded-xl p-10 text-center space-y-2">
-              <p className="text-sm font-semibold text-[#111C16]">{t.providerView.noServicesYet}</p>
-              <p className="text-xs text-[#4A5951]">{t.providerView.noServicesHint}</p>
+            <div className="bg-white dark:bg-[#131D17] border border-[#E2E8E4] dark:border-[#26362C] rounded-xl p-10 text-center space-y-2">
+              <p className="text-sm font-semibold text-[#111C16] dark:text-[#EDF5EF]">{t.providerView.noServicesYet}</p>
+              <p className="text-xs text-[#4A5951] dark:text-[#9BB0A3]">{t.providerView.noServicesHint}</p>
             </div>
           ) : (
             <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
@@ -1349,20 +1435,20 @@ export function ProviderHubView({
         <div
           role="dialog"
           aria-modal="true"
-          className="fixed inset-0 z-50 bg-black/50 flex items-center justify-center p-4"
+          className="fixed inset-0 z-50 bg-black/50 dark:bg-black/75 flex items-center justify-center p-4"
         >
-          <div className="bg-white border border-[#E2E8E4] rounded-xl max-w-md w-full p-6 space-y-4">
+          <div className="bg-white dark:bg-[#131D17] border border-[#E2E8E4] dark:border-[#26362C] rounded-xl max-w-md w-full p-6 space-y-4">
             <div className="flex items-center justify-between">
-              <h3 className="text-base font-bold text-[#111C16]">{xt.rejectionReasonTitle}</h3>
+              <h3 className="text-base font-bold text-[#111C16] dark:text-[#EDF5EF]">{xt.rejectionReasonTitle}</h3>
               <button
                 type="button"
                 onClick={() => setRejectTarget(null)}
-                className="p-1 text-[#4A5951] hover:text-[#111C16] cursor-pointer"
+                className="p-1 text-[#4A5951] dark:text-[#9BB0A3] hover:text-[#111C16] dark:hover:text-[#EDF5EF] cursor-pointer"
               >
                 <X className="w-4 h-4" />
               </button>
             </div>
-            <p className="text-xs text-[#4A5951]">
+            <p className="text-xs text-[#4A5951] dark:text-[#9BB0A3]">
               {rejectTarget.serviceTitle} — {rejectTarget.farmerName} ({rejectTarget.scheduledDate})
             </p>
             <div className="flex justify-end">
@@ -1380,13 +1466,13 @@ export function ProviderHubView({
               value={rejectReason}
               onChange={(e) => setRejectReason(e.target.value)}
               placeholder={xt.rejectionReasonPlaceholder}
-              className="w-full px-3 py-2 border border-[#E2E8E4] rounded-lg text-sm"
+              className="w-full px-3 py-2 bg-white dark:bg-[#101914] border border-[#E2E8E4] dark:border-[#26362C] text-[#111C16] dark:text-[#EDF5EF] placeholder:text-[#4A5951] dark:placeholder:text-[#9BB0A3]/70 rounded-lg text-sm"
             />
             <div className="flex justify-end gap-2">
               <button
                 type="button"
                 onClick={() => setRejectTarget(null)}
-                className="px-3.5 py-2 text-xs font-medium border border-[#E2E8E4] rounded-lg cursor-pointer"
+                className="px-3.5 py-2 text-xs font-medium border border-[#E2E8E4] dark:border-[#26362C] text-[#111C16] dark:text-[#EDF5EF] rounded-lg hover:bg-slate-50 dark:hover:bg-[#1E2E24] cursor-pointer"
               >
                 {t.bookingsView.cancelLabel}
               </button>
@@ -1414,15 +1500,15 @@ export function ProviderHubView({
         <div
           role="dialog"
           aria-modal="true"
-          className="fixed inset-0 z-50 bg-black/50 flex items-center justify-center p-4"
+          className="fixed inset-0 z-50 bg-black/50 dark:bg-black/75 flex items-center justify-center p-4"
         >
           <form
             onSubmit={handleSubmitForm}
-            className="bg-white border border-[#E2E8E4] rounded-xl max-w-2xl w-full max-h-[90vh] overflow-y-auto p-6 space-y-5"
+            className="bg-white dark:bg-[#131D17] border border-[#E2E8E4] dark:border-[#26362C] rounded-xl max-w-2xl w-full max-h-[90vh] overflow-y-auto p-6 space-y-5"
           >
-            <div className="flex items-center justify-between pb-3 border-b border-[#E2E8E4]">
+            <div className="flex items-center justify-between pb-3 border-b border-[#E2E8E4] dark:border-[#26362C]">
               <div>
-                <h3 className="text-lg font-bold text-[#111C16]">
+                <h3 className="text-lg font-bold text-[#111C16] dark:text-[#EDF5EF]">
                   {formMode === 'tractor'
                     ? editing
                       ? xt.editEquipmentTitle
@@ -1431,7 +1517,7 @@ export function ProviderHubView({
                       ? t.providerForm.editTitle
                       : xt.addNewServiceBtn}
                 </h3>
-                <p className="text-xs text-[#4A5951] mt-0.5">{t.providerForm.formSubtitle}</p>
+                <p className="text-xs text-[#4A5951] dark:text-[#9BB0A3] mt-0.5">{t.providerForm.formSubtitle}</p>
               </div>
               <button
                 type="button"
@@ -1439,14 +1525,14 @@ export function ProviderHubView({
                   setFormMode(null);
                   setEditing(null);
                 }}
-                className="p-1.5 text-[#4A5951] hover:text-[#111C16] cursor-pointer"
+                className="p-1.5 text-[#4A5951] dark:text-[#9BB0A3] hover:text-[#111C16] dark:hover:text-[#EDF5EF] cursor-pointer"
               >
                 <X className="w-5 h-5" />
               </button>
             </div>
 
             {formError && (
-              <div className="p-3 bg-red-50 border border-red-200 rounded-lg text-xs text-red-800">
+              <div className="p-3 bg-red-50 dark:bg-red-950/60 border border-red-200 dark:border-red-800 rounded-lg text-xs text-red-800 dark:text-red-200">
                 {formError}
               </div>
             )}
@@ -1454,7 +1540,7 @@ export function ProviderHubView({
             {formMode === 'tractor' ? (
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                 <div>
-                  <label className="block text-xs font-medium text-[#111C16] mb-1">
+                  <label className="block text-xs font-medium text-[#111C16] dark:text-[#EDF5EF] mb-1">
                     {t.providerForm.listingTitleLabel}
                   </label>
                   <input
@@ -1465,11 +1551,11 @@ export function ProviderHubView({
                     value={title}
                     onChange={(e) => setTitle(e.target.value)}
                     placeholder="e.g., Mahindra Arjun Novo 605 DI-i"
-                    className="w-full px-3 py-2 border border-[#E2E8E4] rounded-lg text-sm"
+                    className="w-full px-3 py-2 bg-white dark:bg-[#101914] border border-[#E2E8E4] dark:border-[#26362C] text-[#111C16] dark:text-[#EDF5EF] placeholder:text-[#4A5951] dark:placeholder:text-[#9BB0A3]/70 rounded-lg text-sm"
                   />
                 </div>
                 <div>
-                  <label className="block text-xs font-medium text-[#111C16] mb-1">
+                  <label className="block text-xs font-medium text-[#111C16] dark:text-[#EDF5EF] mb-1">
                     {xt.brandLabel}
                   </label>
                   <input
@@ -1479,11 +1565,11 @@ export function ProviderHubView({
                     value={brand}
                     onChange={(e) => setBrand(e.target.value)}
                     placeholder="e.g., Mahindra, John Deere, Swaraj, Kubota"
-                    className="w-full px-3 py-2 border border-[#E2E8E4] rounded-lg text-sm"
+                    className="w-full px-3 py-2 bg-white dark:bg-[#101914] border border-[#E2E8E4] dark:border-[#26362C] text-[#111C16] dark:text-[#EDF5EF] placeholder:text-[#4A5951] dark:placeholder:text-[#9BB0A3]/70 rounded-lg text-sm"
                   />
                 </div>
                 <div>
-                  <label className="block text-xs font-medium text-[#111C16] mb-1">
+                  <label className="block text-xs font-medium text-[#111C16] dark:text-[#EDF5EF] mb-1">
                     {xt.tractorCategoryLabel}
                   </label>
                   <select
@@ -1496,7 +1582,7 @@ export function ProviderHubView({
                         setHorsepowerInput(String(found.suggestedHp));
                       }
                     }}
-                    className="w-full px-3 py-2 bg-white border border-[#E2E8E4] rounded-lg text-sm"
+                    className="w-full px-3 py-2 bg-white dark:bg-[#101914] border border-[#E2E8E4] dark:border-[#26362C] text-[#111C16] dark:text-[#EDF5EF] rounded-lg text-sm"
                   >
                     {TRACTOR_CATEGORIES.map((c) => (
                       <option key={c.id} value={c.id}>
@@ -1506,7 +1592,7 @@ export function ProviderHubView({
                   </select>
                 </div>
                 <div>
-                  <label className="block text-xs font-medium text-[#111C16] mb-1">
+                  <label className="block text-xs font-medium text-[#111C16] dark:text-[#EDF5EF] mb-1">
                     {xt.hpLabel}
                   </label>
                   <input
@@ -1517,14 +1603,14 @@ export function ProviderHubView({
                     value={horsepowerInput}
                     onChange={(e) => setHorsepowerInput(e.target.value)}
                     placeholder="Enter any HP (e.g., 28, 42, 57, 75)"
-                    className="w-full px-3 py-2 border border-[#E2E8E4] rounded-lg text-sm font-mono-num"
+                    className="w-full px-3 py-2 bg-white dark:bg-[#101914] border border-[#E2E8E4] dark:border-[#26362C] text-[#111C16] dark:text-[#EDF5EF] placeholder:text-[#4A5951] dark:placeholder:text-[#9BB0A3]/70 rounded-lg text-sm font-mono-num"
                   />
                 </div>
               </div>
             ) : (
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                 <div>
-                  <label className="block text-xs font-medium text-[#111C16] mb-1">
+                  <label className="block text-xs font-medium text-[#111C16] dark:text-[#EDF5EF] mb-1">
                     {t.providerForm.categoryLabel}
                   </label>
                   <select
@@ -1556,7 +1642,7 @@ export function ProviderHubView({
                         }
                       }
                     }}
-                    className="w-full px-3 py-2 bg-white border border-[#E2E8E4] rounded-lg text-sm"
+                    className="w-full px-3 py-2 bg-white dark:bg-[#101914] border border-[#E2E8E4] dark:border-[#26362C] text-[#111C16] dark:text-[#EDF5EF] rounded-lg text-sm"
                   >
                     {PROVIDER_SERVICE_CATEGORIES.map((cat) => (
                       <option key={cat.id} value={cat.id}>
@@ -1567,7 +1653,7 @@ export function ProviderHubView({
                 </div>
 
                 <div>
-                  <label className="block text-xs font-medium text-[#111C16] mb-1">
+                  <label className="block text-xs font-medium text-[#111C16] dark:text-[#EDF5EF] mb-1">
                     {t.providerForm.subcategoryLabel}
                   </label>
                   {serviceCatId === 'other_service' ? (
@@ -1578,13 +1664,13 @@ export function ProviderHubView({
                       value={customCategoryName}
                       onChange={(e) => setCustomCategoryName(e.target.value)}
                       placeholder={xt.customServiceLabel}
-                      className="w-full px-3 py-2 border border-[#E2E8E4] rounded-lg text-sm"
+                      className="w-full px-3 py-2 bg-white dark:bg-[#101914] border border-[#E2E8E4] dark:border-[#26362C] text-[#111C16] dark:text-[#EDF5EF] placeholder:text-[#4A5951] dark:placeholder:text-[#9BB0A3]/70 rounded-lg text-sm"
                     />
                   ) : (
                     <select
                       value={subcategory}
                       onChange={(e) => setSubcategory(e.target.value)}
-                      className="w-full px-3 py-2 bg-white border border-[#E2E8E4] rounded-lg text-sm"
+                      className="w-full px-3 py-2 bg-white dark:bg-[#101914] border border-[#E2E8E4] dark:border-[#26362C] text-[#111C16] dark:text-[#EDF5EF] rounded-lg text-sm"
                     >
                       {activeServiceCategoryObj.subcategories.map((sub) => (
                         <option key={sub} value={sub}>
@@ -1596,7 +1682,7 @@ export function ProviderHubView({
                 </div>
 
                 <div className="sm:col-span-2">
-                  <label className="block text-xs font-medium text-[#111C16] mb-1">
+                  <label className="block text-xs font-medium text-[#111C16] dark:text-[#EDF5EF] mb-1">
                     {t.providerForm.listingTitleLabel}
                   </label>
                   <input
@@ -1607,16 +1693,16 @@ export function ProviderHubView({
                     value={title}
                     onChange={(e) => setTitle(e.target.value)}
                     placeholder={t.providerForm.listingTitlePlaceholder}
-                    className="w-full px-3 py-2 border border-[#E2E8E4] rounded-lg text-sm"
+                    className="w-full px-3 py-2 bg-white dark:bg-[#101914] border border-[#E2E8E4] dark:border-[#26362C] text-[#111C16] dark:text-[#EDF5EF] placeholder:text-[#4A5951] dark:placeholder:text-[#9BB0A3]/70 rounded-lg text-sm"
                   />
                 </div>
               </div>
             )}
 
             {/* Multi-Rate Pricing Section */}
-            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 bg-[#F7F9F7] border border-[#E2E8E4] rounded-xl p-3.5">
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 bg-[#F7F9F7] dark:bg-[#101914] border border-[#E2E8E4] dark:border-[#26362C] rounded-xl p-3.5">
               <div>
-                <label className="block text-xs font-medium text-[#111C16] mb-1">
+                <label className="block text-xs font-medium text-[#111C16] dark:text-[#EDF5EF] mb-1">
                   {xt.pricePerHourLabel}
                 </label>
                 <input
@@ -1625,11 +1711,11 @@ export function ProviderHubView({
                   value={pricePerHour}
                   onChange={(e) => setPricePerHour(e.target.value)}
                   placeholder="Optional"
-                  className="w-full px-3 py-2 bg-white border border-[#E2E8E4] rounded-lg text-sm font-mono-num"
+                  className="w-full px-3 py-2 bg-white dark:bg-[#131D17] border border-[#E2E8E4] dark:border-[#26362C] text-[#111C16] dark:text-[#EDF5EF] rounded-lg text-sm font-mono-num"
                 />
               </div>
               <div>
-                <label className="block text-xs font-medium text-[#111C16] mb-1">
+                <label className="block text-xs font-medium text-[#111C16] dark:text-[#EDF5EF] mb-1">
                   {xt.pricePerAcreLabel}
                 </label>
                 <input
@@ -1638,11 +1724,11 @@ export function ProviderHubView({
                   value={pricePerAcre}
                   onChange={(e) => setPricePerAcre(e.target.value)}
                   placeholder="Optional"
-                  className="w-full px-3 py-2 bg-white border border-[#E2E8E4] rounded-lg text-sm font-mono-num"
+                  className="w-full px-3 py-2 bg-white dark:bg-[#131D17] border border-[#E2E8E4] dark:border-[#26362C] text-[#111C16] dark:text-[#EDF5EF] rounded-lg text-sm font-mono-num"
                 />
               </div>
               <div>
-                <label className="block text-xs font-medium text-[#111C16] mb-1">
+                <label className="block text-xs font-medium text-[#111C16] dark:text-[#EDF5EF] mb-1">
                   {xt.pricePerDayLabel}
                 </label>
                 <input
@@ -1651,12 +1737,12 @@ export function ProviderHubView({
                   value={pricePerDay}
                   onChange={(e) => setPricePerDay(e.target.value)}
                   placeholder="Optional"
-                  className="w-full px-3 py-2 bg-white border border-[#E2E8E4] rounded-lg text-sm font-mono-num"
+                  className="w-full px-3 py-2 bg-white dark:bg-[#131D17] border border-[#E2E8E4] dark:border-[#26362C] text-[#111C16] dark:text-[#EDF5EF] rounded-lg text-sm font-mono-num"
                 />
               </div>
 
               <div>
-                <label className="block text-xs font-medium text-[#111C16] mb-1">
+                <label className="block text-xs font-medium text-[#111C16] dark:text-[#EDF5EF] mb-1">
                   {t.providerForm.unitLabel}
                 </label>
                 <select
@@ -1672,7 +1758,7 @@ export function ProviderHubView({
                       setPrimaryPrice(Number(pricePerDay));
                     }
                   }}
-                  className="w-full px-3 py-2 bg-white border border-[#E2E8E4] rounded-lg text-sm"
+                  className="w-full px-3 py-2 bg-white dark:bg-[#131D17] border border-[#E2E8E4] dark:border-[#26362C] text-[#111C16] dark:text-[#EDF5EF] rounded-lg text-sm"
                 >
                   {PRICE_UNITS.map((u) => (
                     <option key={u} value={u}>
@@ -1683,7 +1769,7 @@ export function ProviderHubView({
               </div>
 
               <div>
-                <label className="block text-xs font-medium text-[#111C16] mb-1">
+                <label className="block text-xs font-medium text-[#111C16] dark:text-[#EDF5EF] mb-1">
                   {t.providerForm.priceLabel}
                 </label>
                 <input
@@ -1698,12 +1784,12 @@ export function ProviderHubView({
                     if (priceUnit === 'acre') setPricePerAcre(String(nextVal));
                     if (priceUnit === 'day') setPricePerDay(String(nextVal));
                   }}
-                  className="w-full px-3 py-2 bg-white border border-[#E2E8E4] rounded-lg text-sm font-mono-num"
+                  className="w-full px-3 py-2 bg-white dark:bg-[#131D17] border border-[#E2E8E4] dark:border-[#26362C] text-[#111C16] dark:text-[#EDF5EF] rounded-lg text-sm font-mono-num"
                 />
               </div>
 
               <div>
-                <label className="block text-xs font-medium text-[#111C16] mb-1">
+                <label className="block text-xs font-medium text-[#111C16] dark:text-[#EDF5EF] mb-1">
                   {xt.additionalChargesLabel}
                 </label>
                 <input
@@ -1712,34 +1798,34 @@ export function ProviderHubView({
                   value={additionalCharges}
                   onChange={(e) => setAdditionalCharges(e.target.value)}
                   placeholder="e.g., Operator included; extra fuel >10km"
-                  className="w-full px-3 py-2 bg-white border border-[#E2E8E4] rounded-lg text-sm"
+                  className="w-full px-3 py-2 bg-white dark:bg-[#131D17] border border-[#E2E8E4] dark:border-[#26362C] text-[#111C16] dark:text-[#EDF5EF] placeholder:text-[#4A5951] dark:placeholder:text-[#9BB0A3]/70 rounded-lg text-sm"
                 />
               </div>
             </div>
 
-            {/* Service Base Address Selector (No Radius Input) */}
-            <div className="bg-[#F7F9F7] border border-[#E2E8E4] rounded-xl p-3.5 space-y-3">
+            {/* Service Base Address Selector (State + all 31 Karnataka Districts + Live GPS + Movable Pin) */}
+            <div className="bg-[#F7F9F7] dark:bg-[#101914] border border-[#E2E8E4] dark:border-[#26362C] rounded-xl p-3.5 space-y-3">
               <div className="flex flex-wrap items-center justify-between gap-2">
-                <label className="text-xs font-semibold text-[#111C16]">
+                <label className="text-xs font-semibold text-[#111C16] dark:text-[#EDF5EF]">
                   {xt.addressBookTitleProvider}
                 </label>
-                <div className="flex items-center gap-3">
+                <div className="flex flex-wrap items-center gap-3">
                   <button
                     type="button"
                     onClick={() => onOpenAddressBook('add')}
-                    className="inline-flex items-center gap-1 text-[11px] font-semibold text-emerald-800 hover:underline cursor-pointer"
+                    className="inline-flex items-center gap-1 text-[11px] font-semibold text-emerald-800 dark:text-emerald-300 hover:underline cursor-pointer"
                   >
                     <Plus className="w-3 h-3" />
                     <span>{xt.addProviderAddressBtn}</span>
                   </button>
                   <button
                     type="button"
-                    disabled={listingGpsLoading}
+                    disabled={listingGpsLoading || resolvingListingAddr}
                     onClick={handleCaptureListingGps}
-                    className="inline-flex items-center gap-1 text-[11px] font-semibold text-emerald-800 hover:underline disabled:opacity-50 cursor-pointer"
+                    className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md bg-white dark:bg-[#131D17] border border-emerald-700/30 dark:border-emerald-700/50 text-[11px] font-semibold text-emerald-800 dark:text-emerald-300 hover:bg-emerald-50 dark:hover:bg-[#1E2E24] disabled:opacity-50 cursor-pointer"
                   >
                     <LocateFixed className="w-3 h-3" />
-                    <span>{listingGpsLoading ? xt.gpsDetecting : xt.useGpsLocation}</span>
+                    <span>{listingGpsLoading ? xt.gpsDetecting : xt.detectLocationBtn}</span>
                   </button>
                 </div>
               </div>
@@ -1754,21 +1840,25 @@ export function ProviderHubView({
                         type="button"
                         onClick={() => {
                           setSelectedListingAddressId(addr.id);
-                          setHubName(
-                            LOCATION_HUBS.find((h) => h.district === addr.district)?.name ??
-                              LOCATION_HUBS[0].name,
-                          );
+                          const norm = isKarnatakaDistrict(addr.district)
+                            ? addr.district
+                            : normalizeKarnatakaDistrict(addr.district);
+                          setListingState(!addr.district || isKarnatakaDistrict(norm) ? 'Karnataka' : 'Other');
+                          setListingDistrict(isKarnatakaDistrict(norm) ? norm : addr.district);
+                          setListingVillage(formatShortAddress(addr));
                           setCustomLat(addr.lat);
                           setCustomLng(addr.lng);
+                          setListingGpsError(null);
+                          setListingGpsConfirmed(true);
                         }}
                         className={`text-left p-2.5 rounded-lg border cursor-pointer ${
                           selected
-                            ? 'border-emerald-700 bg-emerald-50 ring-1 ring-emerald-700'
-                            : 'border-[#E2E8E4] bg-white hover:bg-slate-50'
+                            ? 'border-emerald-700 bg-emerald-50 dark:bg-emerald-950/60 ring-1 ring-emerald-700'
+                            : 'border-[#E2E8E4] dark:border-[#26362C] bg-white dark:bg-[#131D17] hover:bg-slate-50 dark:hover:bg-[#1E2E24]'
                         }`}
                       >
-                        <div className="text-xs font-bold text-[#111C16]">{addr.label}</div>
-                        <div className="text-[11px] text-[#4A5951] truncate mt-0.5">
+                        <div className="text-xs font-bold text-[#111C16] dark:text-[#EDF5EF]">{addr.label}</div>
+                        <div className="text-[11px] text-[#4A5951] dark:text-[#9BB0A3] truncate mt-0.5">
                           {formatShortAddress(addr)}
                         </div>
                       </button>
@@ -1777,40 +1867,141 @@ export function ProviderHubView({
                 </div>
               )}
 
-              <div>
-                <label className="block text-[11px] font-medium text-[#4A5951] mb-1">
-                  {t.providerForm.locationHubLabel}
-                </label>
-                <select
-                  value={hubName}
-                  onChange={(e) => {
-                    setSelectedListingAddressId('');
-                    setHubName(e.target.value);
-                    setCustomLat(null);
-                    setCustomLng(null);
-                  }}
-                  className="w-full px-3 py-2 bg-white border border-[#E2E8E4] rounded-lg text-sm"
-                >
-                  {LOCATION_HUBS.map((h) => (
-                    <option key={h.name} value={h.name}>
-                      {h.name} ({h.district})
-                    </option>
-                  ))}
-                </select>
-                {customLat !== null && customLng !== null && (
-                  <p className="text-[11px] font-mono-num text-emerald-800 mt-1">
-                    GPS: {customLat.toFixed(4)}, {customLng.toFixed(4)}
-                  </p>
-                )}
-                {listingGpsMsg && (
-                  <p className="text-[11px] font-medium text-emerald-800 mt-1">{listingGpsMsg}</p>
-                )}
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                <div>
+                  <label className="block text-[11px] font-medium text-[#4A5951] dark:text-[#9BB0A3] mb-1">
+                    {xt.stateLabel}
+                  </label>
+                  <select
+                    value={listingState}
+                    onChange={(e) => {
+                      const nextState = e.target.value;
+                      setSelectedListingAddressId('');
+                      setListingState(nextState);
+                      if (nextState === 'Karnataka' && !isKarnatakaDistrict(listingDistrict)) {
+                        setListingDistrict(LOCATION_HUBS[0].district);
+                      } else if (nextState !== 'Karnataka' && isKarnatakaDistrict(listingDistrict)) {
+                        setListingDistrict('');
+                      }
+                      setCustomLat(null);
+                      setCustomLng(null);
+                    }}
+                    className="w-full px-3 py-2 bg-white dark:bg-[#131D17] border border-[#E2E8E4] dark:border-[#26362C] text-[#111C16] dark:text-[#EDF5EF] rounded-lg text-sm"
+                  >
+                    {INDIA_STATES.map((st) => (
+                      <option key={st} value={st}>
+                        {st}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                <div>
+                  <label className="block text-[11px] font-medium text-[#4A5951] dark:text-[#9BB0A3] mb-1">
+                    {xt.districtLabel}
+                  </label>
+                  {listingState === 'Karnataka' ? (
+                    <select
+                      value={isKarnatakaDistrict(listingDistrict) ? listingDistrict : ''}
+                      onChange={(e) => {
+                        setSelectedListingAddressId('');
+                        setListingDistrict(e.target.value);
+                        setCustomLat(null);
+                        setCustomLng(null);
+                      }}
+                      className="w-full px-3 py-2 bg-white dark:bg-[#131D17] border border-[#E2E8E4] dark:border-[#26362C] text-[#111C16] dark:text-[#EDF5EF] rounded-lg text-sm"
+                    >
+                      <option value="">{xt.selectDistrictPlaceholder}</option>
+                      {KARNATAKA_DISTRICTS.map((dist) => (
+                        <option key={dist} value={dist}>
+                          {dist}
+                        </option>
+                      ))}
+                    </select>
+                  ) : (
+                    <input
+                      type="text"
+                      maxLength={80}
+                      value={listingDistrict}
+                      onChange={(e) => {
+                        setSelectedListingAddressId('');
+                        setListingDistrict(e.target.value);
+                        setCustomLat(null);
+                        setCustomLng(null);
+                      }}
+                      placeholder={xt.districtPlaceholderOther}
+                      className="w-full px-3 py-2 bg-white dark:bg-[#131D17] border border-[#E2E8E4] dark:border-[#26362C] text-[#111C16] dark:text-[#EDF5EF] rounded-lg text-sm"
+                    />
+                  )}
+                </div>
+
+                <div>
+                  <label className="block text-[11px] font-medium text-[#4A5951] dark:text-[#9BB0A3] mb-1">
+                    {xt.villageLabel}
+                  </label>
+                  <input
+                    type="text"
+                    maxLength={BLUEPRINT_LIMITS.LOCATION_MAX}
+                    value={listingVillage}
+                    onChange={(e) => {
+                      setSelectedListingAddressId('');
+                      setListingVillage(e.target.value);
+                    }}
+                    placeholder={t.providerForm.locationHubLabel}
+                    className="w-full px-3 py-2 bg-white dark:bg-[#131D17] border border-[#E2E8E4] dark:border-[#26362C] text-[#111C16] dark:text-[#EDF5EF] rounded-lg text-sm"
+                  />
+                </div>
               </div>
+
+              {listingGpsError && (
+                <div className="p-2.5 bg-red-50 dark:bg-red-950/60 border border-red-200 dark:border-red-800 rounded-lg text-xs text-red-800 dark:text-red-200 flex items-start gap-2">
+                  <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
+                  <span>{listingGpsError}</span>
+                </div>
+              )}
+
+              {listingGpsMsg && !listingGpsError && (
+                <p className="text-[11px] font-medium text-emerald-800 dark:text-emerald-300">
+                  {listingGpsMsg}
+                </p>
+              )}
+
+              {customLat !== null && customLng !== null && (
+                <div className="space-y-2">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span className="text-[11px] font-mono-num text-emerald-800 dark:text-emerald-300">
+                      GPS: {customLat.toFixed(5)}, {customLng.toFixed(5)}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => setShowListingMapPicker((v) => !v)}
+                      className="text-[11px] font-semibold text-emerald-800 dark:text-emerald-300 hover:underline cursor-pointer"
+                    >
+                      {showListingMapPicker ? t.mapTracking.hideMap : xt.adjustMarkerHint}
+                    </button>
+                  </div>
+
+                  {showListingMapPicker && (
+                    <FarmLocationPickerMap
+                      t={t}
+                      language={language}
+                      lat={customLat}
+                      lng={customLng}
+                      label={listingVillage || listingDistrict || xt.addressBookTitleProvider}
+                      confirmed={listingGpsConfirmed}
+                      resolvingAddress={resolvingListingAddr}
+                      onCoordsChange={handleListingMapCoordsChange}
+                      onConfirmLocation={handleConfirmListingMapLocation}
+                      heightClass="h-[220px]"
+                    />
+                  )}
+                </div>
+              )}
             </div>
 
             <div>
               <div className="flex flex-wrap items-center justify-between gap-2 mb-1">
-                <label className="block text-xs font-medium text-[#111C16]">
+                <label className="block text-xs font-medium text-[#111C16] dark:text-[#EDF5EF]">
                   {t.bookingModal.equipmentSpecs}
                 </label>
                 <VoiceMicButton
@@ -1827,13 +2018,13 @@ export function ProviderHubView({
                 value={equipmentDetails}
                 onChange={(e) => setEquipmentDetails(e.target.value)}
                 placeholder="e.g., 4WD, 7-ft rotavator, cultivator, seed drill included"
-                className="w-full px-3 py-2 border border-[#E2E8E4] rounded-lg text-sm"
+                className="w-full px-3 py-2 bg-white dark:bg-[#101914] border border-[#E2E8E4] dark:border-[#26362C] text-[#111C16] dark:text-[#EDF5EF] placeholder:text-[#4A5951] dark:placeholder:text-[#9BB0A3]/70 rounded-lg text-sm"
               />
             </div>
 
             <div>
               <div className="flex flex-wrap items-center justify-between gap-2 mb-1">
-                <label className="block text-xs font-medium text-[#111C16]">
+                <label className="block text-xs font-medium text-[#111C16] dark:text-[#EDF5EF]">
                   {t.providerForm.descriptionLabel}
                 </label>
                 <VoiceMicButton
@@ -1852,23 +2043,23 @@ export function ProviderHubView({
                 value={description}
                 onChange={(e) => setDescription(e.target.value)}
                 placeholder={t.providerForm.descriptionPlaceholder}
-                className="w-full px-3 py-2 border border-[#E2E8E4] rounded-lg text-sm"
+                className="w-full px-3 py-2 bg-white dark:bg-[#101914] border border-[#E2E8E4] dark:border-[#26362C] text-[#111C16] dark:text-[#EDF5EF] placeholder:text-[#4A5951] dark:placeholder:text-[#9BB0A3]/70 rounded-lg text-sm"
               />
             </div>
 
             {/* Multiple Photo Upload (Module 4 & 5) */}
             <div className="space-y-2">
               <div className="flex items-center justify-between">
-                <label className="text-xs font-medium text-[#111C16]">
+                <label className="text-xs font-medium text-[#111C16] dark:text-[#EDF5EF]">
                   {xt.uploadPhotosLabel}
                 </label>
-                <span className="text-[11px] text-[#4A5951]">{xt.photosHint}</span>
+                <span className="text-[11px] text-[#4A5951] dark:text-[#9BB0A3]">{xt.photosHint}</span>
               </div>
               <div className="flex flex-wrap items-center gap-3">
                 {photoUrls.map((url, idx) => (
                   <div
                     key={idx}
-                    className="relative w-20 h-16 rounded-lg overflow-hidden border border-[#E2E8E4]"
+                    className="relative w-20 h-16 rounded-lg overflow-hidden border border-[#E2E8E4] dark:border-[#26362C]"
                   >
                     <img src={url} alt="" className="w-full h-full object-cover" />
                     <button
@@ -1883,7 +2074,7 @@ export function ProviderHubView({
                 ))}
 
                 {photoUrls.length < BLUEPRINT_LIMITS.PHOTO_ARRAY_MAX && (
-                  <label className="w-28 h-16 rounded-lg border border-dashed border-emerald-700/50 bg-[#F7F9F7] flex flex-col items-center justify-center text-[11px] font-medium text-emerald-800 cursor-pointer hover:bg-emerald-50">
+                  <label className="w-28 h-16 rounded-lg border border-dashed border-emerald-700/50 dark:border-emerald-500/50 bg-[#F7F9F7] dark:bg-[#101914] flex flex-col items-center justify-center text-[11px] font-medium text-emerald-800 dark:text-emerald-300 cursor-pointer hover:bg-emerald-50 dark:hover:bg-[#1E2E24]">
                     <ImagePlus className="w-4 h-4 mb-0.5" />
                     <span>{uploadingPhotos ? '...' : 'Upload'}</span>
                     <input
@@ -1899,13 +2090,13 @@ export function ProviderHubView({
               </div>
 
               <div>
-                <label className="block text-[11px] text-[#4A5951] mb-1">
+                <label className="block text-[11px] text-[#4A5951] dark:text-[#9BB0A3] mb-1">
                   {t.providerForm.visualLabel}
                 </label>
                 <select
                   value={imageKey}
                   onChange={(e) => setImageKey(e.target.value)}
-                  className="w-full px-3 py-2 bg-white border border-[#E2E8E4] rounded-lg text-sm"
+                  className="w-full px-3 py-2 bg-white dark:bg-[#101914] border border-[#E2E8E4] dark:border-[#26362C] text-[#111C16] dark:text-[#EDF5EF] rounded-lg text-sm"
                 >
                   {Object.entries(GENERATED_IMAGE_MAP).map(([k, v]) => (
                     <option key={k} value={k}>
@@ -1917,35 +2108,35 @@ export function ProviderHubView({
             </div>
 
             <div className="flex flex-wrap items-center gap-6">
-              <label className="flex items-center gap-2 text-xs font-medium text-[#111C16] cursor-pointer">
+              <label className="flex items-center gap-2 text-xs font-medium text-[#111C16] dark:text-[#EDF5EF] cursor-pointer">
                 <input
                   type="checkbox"
                   checked={isAvailable}
                   onChange={(e) => setIsAvailable(e.target.checked)}
-                  className="rounded border-slate-300 text-emerald-700"
+                  className="rounded border-slate-300 dark:border-[#26362C] text-emerald-700"
                 />
                 <span>{t.providerForm.availableCheckbox}</span>
               </label>
 
-              <label className="flex items-center gap-2 text-xs font-medium text-[#111C16] cursor-pointer">
+              <label className="flex items-center gap-2 text-xs font-medium text-[#111C16] dark:text-[#EDF5EF] cursor-pointer">
                 <input
                   type="checkbox"
                   checked={isDisabled}
                   onChange={(e) => setIsDisabled(e.target.checked)}
-                  className="rounded border-slate-300 text-amber-600"
+                  className="rounded border-slate-300 dark:border-[#26362C] text-amber-600"
                 />
                 <span>{xt.disableListingBtn}</span>
               </label>
             </div>
 
-            <div className="flex justify-end gap-3 pt-2 border-t border-[#E2E8E4]">
+            <div className="flex justify-end gap-3 pt-2 border-t border-[#E2E8E4] dark:border-[#26362C]">
               <button
                 type="button"
                 onClick={() => {
                   setFormMode(null);
                   setEditing(null);
                 }}
-                className="px-4 py-2 text-sm font-medium border border-[#E2E8E4] rounded-lg cursor-pointer"
+                className="px-4 py-2 text-sm font-medium border border-[#E2E8E4] dark:border-[#26362C] text-[#111C16] dark:text-[#EDF5EF] rounded-lg hover:bg-slate-50 dark:hover:bg-[#1E2E24] cursor-pointer"
               >
                 {t.providerForm.cancelButton}
               </button>

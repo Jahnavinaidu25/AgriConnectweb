@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { onAuthStateChanged, type User } from 'firebase/auth';
 import { AddressBookModal, type AddressDraftInput } from './components/AddressBookModal';
 import { AdminConsoleView } from './components/AdminConsoleView';
@@ -9,20 +9,9 @@ import { LoginGateView, OnboardingRoleSelection } from './components/LoginGateVi
 import { MarketplaceView } from './components/MarketplaceView';
 import { NotificationsModal, ProfileModal } from './components/ProfileAndNotificationsModal';
 import { ProviderHubView } from './components/ProviderHubView';
+import { SiteBackground } from './components/SiteBackground';
 import { AppView, TopNav } from './components/TopNav';
-import { DEFAULT_CATEGORIES, LOCATION_HUBS, LocationHub, SAMPLE_MARKETPLACE_SERVICES } from './data/catalog';
-import {
-  DEMO_FARMER_DIGITS,
-  DEMO_FARMER_PHONE,
-  DEMO_PROVIDER_CONTACTS,
-  DEMO_PROVIDER_DIGITS,
-  DEMO_PROVIDER_PHONE,
-  DEMO_REVIEWS,
-  buildDemoFarmerDataset,
-  buildDemoFarmerWorkspace,
-  buildDemoProviderDataset,
-  buildDemoProviderWorkspace,
-} from './data/demoData';
+import { DEFAULT_CATEGORIES, LOCATION_HUBS, LocationHub } from './data/catalog';
 import { EXTRA_TRANSLATIONS } from './data/extraTranslations';
 import { TRANSLATIONS } from './data/i18n';
 import { auth, logOut, signInWithGoogle } from './lib/firebase';
@@ -50,13 +39,22 @@ import {
   adminToggleServiceActive,
   adminUpdateProviderVerification,
   checkIsAdmin,
+  clearAllUserBookings,
+  createBookingWithNotification,
   createOrUpdateService,
+  deleteUserAddress,
+  doesBookingExistInFirestore,
+  doesServiceExistInFirestore,
+  ensureServiceDocInFirestore,
   fetchActiveServices,
   fetchAllBookingsAdmin,
   fetchAllReportsAdmin,
   fetchAllServicesAdmin,
   fetchAllUsersAdmin,
   fetchCategories,
+  fetchFarmerBookings,
+  fetchNotifications,
+  fetchProviderBookings,
   fetchProviderServices,
   fetchReviews,
   fetchUserAddresses,
@@ -66,11 +64,13 @@ import {
   removeService,
   saveUserAddress,
   saveUserProfile,
-  seedDemoWorkspaceForFirebaseUser,
   setDefaultUserAddress,
-  deleteUserAddress,
   submitReport,
+  submitReviewAtomic,
   subscribeToActiveServices,
+  subscribeToFarmerBookings,
+  subscribeToNotifications,
+  subscribeToProviderBookings,
   toggleServiceAvailability,
   toggleServiceDisabled,
   updateBookingStatusWithNotification,
@@ -156,6 +156,8 @@ function writeLocalPhoneWorkspace(phone: string, ws: LocalPhoneWorkspace): void 
   }
 }
 
+const LEGACY_DEMO_PHONES = new Set(['9845011111', '9845022222']);
+
 function readAllLocalProviderWorkspaces(): { phoneDigits: string; ws: LocalPhoneWorkspace }[] {
   const result: { phoneDigits: string; ws: LocalPhoneWorkspace }[] = [];
   try {
@@ -163,11 +165,18 @@ function readAllLocalProviderWorkspaces(): { phoneDigits: string; ws: LocalPhone
       const k = window.localStorage.key(i);
       if (!k || !k.startsWith('agriconnect_phone_ws_')) continue;
       const phoneDigits = k.replace('agriconnect_phone_ws_', '');
+      if (LEGACY_DEMO_PHONES.has(phoneDigits)) continue;
       const raw = window.localStorage.getItem(k);
       if (!raw) continue;
       const parsed = JSON.parse(raw) as LocalPhoneWorkspace;
       if (parsed && parsed.profile) {
-        result.push({ phoneDigits, ws: parsed });
+        result.push({
+          phoneDigits,
+          ws: {
+            ...parsed,
+            services: (parsed.services ?? []).filter((s) => !s.id.startsWith('svc_demo_')),
+          },
+        });
       }
     }
   } catch {
@@ -176,21 +185,21 @@ function readAllLocalProviderWorkspaces(): { phoneDigits: string; ws: LocalPhone
   return result;
 }
 
-function readFirebaseDemoBookings(uid: string): Booking[] {
-  try {
-    const raw = window.localStorage.getItem(`agriconnect_fb_demo_bookings_${uid}`);
-    return raw ? (JSON.parse(raw) as Booking[]) : [];
-  } catch {
-    return [];
+function recordTimestampMs(ts: unknown): number {
+  if (ts === null || ts === undefined) return Date.now();
+  if (
+    ts &&
+    typeof ts === 'object' &&
+    'toMillis' in ts &&
+    typeof (ts as { toMillis: () => number }).toMillis === 'function'
+  ) {
+    return (ts as { toMillis: () => number }).toMillis();
   }
-}
-
-function writeFirebaseDemoBookings(uid: string, bookings: Booking[]): void {
-  try {
-    window.localStorage.setItem(`agriconnect_fb_demo_bookings_${uid}`, JSON.stringify(bookings));
-  } catch {
-    // ignore storage errors
+  if (typeof ts === 'string') {
+    const parsed = Date.parse(ts);
+    return Number.isNaN(parsed) ? 0 : parsed;
   }
+  return 0;
 }
 
 function mergeBookingsNewest(primary: Booking[], fallback: Booking[]): Booking[] {
@@ -202,11 +211,36 @@ function mergeBookingsNewest(primary: Booking[], fallback: Booking[]): Booking[]
       merged.push(item);
     }
   }
-  return merged.sort((a, b) => {
-    const aMs = typeof a.createdAt === 'string' ? Date.parse(a.createdAt) || 0 : 0;
-    const bMs = typeof b.createdAt === 'string' ? Date.parse(b.createdAt) || 0 : 0;
-    return bMs - aMs;
-  });
+  return merged.sort((a, b) => recordTimestampMs(b.createdAt) - recordTimestampMs(a.createdAt));
+}
+
+function notificationDedupeKey(item: AppNotification): string {
+  if (item.bookingId && item.type && item.recipientId) {
+    return `bk:${item.recipientId}:${item.bookingId}:${item.type}`;
+  }
+  return `id:${item.id}`;
+}
+
+function mergeNotificationsNewest(
+  primary: AppNotification[],
+  fallback: AppNotification[],
+): AppNotification[] {
+  const byKey = new Map<string, number>();
+  const merged: AppNotification[] = [];
+  for (const item of [...primary, ...fallback]) {
+    const key = notificationDedupeKey(item);
+    const existingIdx = byKey.get(key);
+    if (existingIdx === undefined) {
+      byKey.set(key, merged.length);
+      merged.push(item);
+    } else {
+      const existing = merged[existingIdx];
+      if (item.isRead && !existing.isRead) {
+        merged[existingIdx] = { ...existing, isRead: true };
+      }
+    }
+  }
+  return merged.sort((a, b) => recordTimestampMs(b.createdAt) - recordTimestampMs(a.createdAt));
 }
 
 function upsertBookingInList(list: Booking[], nextBooking: Booking): Booking[] {
@@ -219,27 +253,65 @@ function upsertBookingInList(list: Booking[], nextBooking: Booking): Booking[] {
   return next;
 }
 
-function ensureDemoProviderFullCatalog(
-  ws: LocalPhoneWorkspace,
-  language: PreferredLanguage,
-): LocalPhoneWorkspace {
-  const digits = normalizePhoneDigits(ws.privateInfo.providerPhone || ws.privateInfo.phone || '');
-  if (digits !== DEMO_PROVIDER_DIGITS && ws.profile.uid !== `phone_${DEMO_PROVIDER_DIGITS}`) {
-    return ws;
-  }
-  const fullProv = buildDemoProviderWorkspace(language);
-  const existingIds = new Set(ws.services.map((s) => s.id));
-  const missingSvcs = fullProv.services.filter((s) => !existingIds.has(s.id));
-  if (missingSvcs.length === 0) return ws;
-  const upgraded: LocalPhoneWorkspace = {
-    ...ws,
-    services: [...ws.services, ...missingSvcs],
-  };
-  writeLocalPhoneWorkspace(DEMO_PROVIDER_PHONE, upgraded);
-  return upgraded;
-}
-
 const BOOKINGS_RESET_KEY = 'agriconnect_bookings_reset_v1';
+const DEMO_CLEANUP_KEY = 'village_agri_demo_cleaned_v1';
+
+function cleanupLegacyDemoStorage(): void {
+  try {
+    if (window.localStorage.getItem(DEMO_CLEANUP_KEY) === 'done') return;
+
+    const keysToCheck: string[] = [];
+    for (let i = 0; i < window.localStorage.length; i++) {
+      const k = window.localStorage.key(i);
+      if (k) keysToCheck.push(k);
+    }
+    keysToCheck.forEach((k) => {
+      if (
+        k.startsWith('agriconnect_fb_demo_bookings_') ||
+        k === 'agriconnect_phone_ws_9845011111' ||
+        k === 'agriconnect_phone_ws_9845022222'
+      ) {
+        window.localStorage.removeItem(k);
+      } else if (k.startsWith('agriconnect_phone_ws_')) {
+        const raw = window.localStorage.getItem(k);
+        if (!raw) return;
+        try {
+          const parsed = JSON.parse(raw) as LocalPhoneWorkspace;
+          window.localStorage.setItem(
+            k,
+            JSON.stringify({
+              ...parsed,
+              services: (parsed.services ?? []).filter((s) => !s.id.startsWith('svc_demo_')),
+              bookings: (parsed.bookings ?? []).filter((b) => !b.id.startsWith('bkg_demo_')),
+              reviews: (parsed.reviews ?? []).filter((r) => !r.id.startsWith('rev_demo_')),
+              notifications: (parsed.notifications ?? []).filter(
+                (n) => !n.id.startsWith('ntf_demo_'),
+              ),
+            }),
+          );
+        } catch {
+          // ignore malformed local workspace
+        }
+      }
+    });
+
+    const activeSessPhone = normalizePhoneDigits(
+      window.sessionStorage.getItem('agriconnect_active_phone') ||
+        window.localStorage.getItem('agriconnect_session_phone') ||
+        '',
+    );
+    if (LEGACY_DEMO_PHONES.has(activeSessPhone)) {
+      window.sessionStorage.removeItem('agriconnect_active_phone');
+      window.sessionStorage.removeItem('agriconnect_otp_verified');
+      window.localStorage.removeItem('agriconnect_session_phone');
+      window.localStorage.removeItem('agriconnect_session_otp_verified');
+    }
+
+    window.localStorage.setItem(DEMO_CLEANUP_KEY, 'done');
+  } catch {
+    // ignore storage errors
+  }
+}
 
 function clearAllLocalBookingsData(): void {
   try {
@@ -351,7 +423,7 @@ function AgriConnectApp() {
   const [dbServicesSnapshot, setDbServicesSnapshot] = useState<ServiceListing[]>([]);
   const [cloudServices, setCloudServices] = useState<ServiceListing[]>([]);
   const [usingFallbackCatalog, setUsingFallbackCatalog] = useState(false);
-  const [reviews, setReviews] = useState<Review[]>(DEMO_REVIEWS);
+  const [reviews, setReviews] = useState<Review[]>([]);
 
   const [farmerBookings, setFarmerBookings] = useState<Booking[]>([]);
   const [providerServices, setProviderServices] = useState<ServiceListing[]>([]);
@@ -371,6 +443,10 @@ function AgriConnectApp() {
   const [addressBookInitialView, setAddressBookInitialView] = useState<'list' | 'add'>('list');
   const [actionBanner, setActionBanner] = useState<string | null>(null);
   const [mapsQuotaExceeded, setMapsQuotaExceeded] = useState(false);
+  const notifHydratedUidRef = useRef<string | null>(null);
+  const seenNotifIdsRef = useRef<Set<string>>(new Set());
+  const provBookingsHydratedUidRef = useRef<string | null>(null);
+  const seenProvBookingIdsRef = useRef<Set<string>>(new Set());
 
   const t = TRANSLATIONS[language];
   const xt = EXTRA_TRANSLATIONS[language];
@@ -458,22 +534,29 @@ function AgriConnectApp() {
       roleAddrs[0] ||
       null;
     setActiveAddressId(chosen?.id ?? null);
+    const cleanServices = (ws.services ?? []).filter((s) => !s.id.startsWith('svc_demo_'));
+    const cleanBookings = (ws.bookings ?? []).filter((b) => !b.id.startsWith('bkg_demo_'));
+    const cleanReviews = (ws.reviews ?? []).filter((r) => !r.id.startsWith('rev_demo_'));
+    const cleanNotifications = (ws.notifications ?? []).filter(
+      (n) => !n.id.startsWith('ntf_demo_'),
+    );
+
     setFarmerBookings((prev) =>
       mergeBookingsNewest(
         prev.filter((b) => b.farmerId === ws.profile.uid && !b.id.startsWith('bkg_demo_')),
-        ws.bookings.filter((b) => b.farmerId === ws.profile.uid),
+        cleanBookings.filter((b) => b.farmerId === ws.profile.uid),
       ),
     );
-    setProviderServices(ws.services);
+    setProviderServices(cleanServices);
     setProviderBookings((prev) =>
       mergeBookingsNewest(
         prev.filter((b) => b.providerId === ws.profile.uid && !b.id.startsWith('bkg_demo_')),
-        ws.bookings.filter((b) => b.providerId === ws.profile.uid),
+        cleanBookings.filter((b) => b.providerId === ws.profile.uid),
       ),
     );
     setNotifications((prev) => {
       const seen = new Set(prev.map((n) => n.id));
-      return [...prev, ...ws.notifications.filter((n) => !seen.has(n.id))];
+      return [...prev, ...cleanNotifications.filter((n) => !seen.has(n.id))];
     });
     const matchedHub = LOCATION_HUBS.find(
       (h) => h.district === (chosen?.district || ws.profile.district),
@@ -482,20 +565,19 @@ function AgriConnectApp() {
     if (ws.profile.preferredLanguage) {
       setLanguage(ws.profile.preferredLanguage);
     }
-    if (ws.services.length > 0) {
-      const localIds = new Set(ws.services.map((s) => s.id));
-      setServices((prev) => [...ws.services, ...prev.filter((s) => !localIds.has(s.id))]);
+    if (cleanServices.length > 0) {
+      const localIds = new Set(cleanServices.map((s) => s.id));
+      setServices((prev) => [...cleanServices, ...prev.filter((s) => !localIds.has(s.id))]);
     }
-    if (ws.reviews.length > 0) {
-      const localRevIds = new Set(ws.reviews.map((r) => r.id));
-      setReviews((prev) => [...ws.reviews, ...prev.filter((r) => !localRevIds.has(r.id))]);
+    if (cleanReviews.length > 0) {
+      const localRevIds = new Set(cleanReviews.map((r) => r.id));
+      setReviews((prev) => [...cleanReviews, ...prev.filter((r) => !localRevIds.has(r.id))]);
     }
   }, []);
 
   const mergeMarketplaceCatalog = useCallback(
-    (dbSvcs: ServiceListing[], syncedCloudSvcs: ServiceListing[] = cloudServices): ServiceListing[] => {
+    (dbSvcs: ServiceListing[], syncedCloudSvcs: ServiceListing[] = []): ServiceListing[] => {
       const localWs = !user && activePhone ? readLocalPhoneWorkspace(activePhone) : null;
-      const demoProvWs = !user ? readLocalPhoneWorkspace(DEMO_PROVIDER_PHONE) : null;
       const allLocalProviders = !user ? readAllLocalProviderWorkspaces() : [];
       const seenIds = new Set<string>();
       const primarySvcs: ServiceListing[] = [];
@@ -503,6 +585,7 @@ function AgriConnectApp() {
       const pushUnique = (list?: ServiceListing[]) => {
         if (!list) return;
         for (const s of list) {
+          if (s.id.startsWith('svc_demo_')) continue;
           if (!seenIds.has(s.id)) {
             seenIds.add(s.id);
             primarySvcs.push(s);
@@ -510,23 +593,16 @@ function AgriConnectApp() {
         }
       };
 
-      pushUnique(syncedCloudSvcs);
       pushUnique(dbSvcs);
+      pushUnique(syncedCloudSvcs);
       pushUnique(localWs?.services);
-      pushUnique(demoProvWs?.services);
       for (const entry of allLocalProviders) {
         pushUnique(entry.ws.services);
       }
 
-      const coveredCats = new Set(
-        primarySvcs.filter((s) => s.isActive && !s.isDisabled).map((s) => s.categoryId),
-      );
-      const fallbackSvcs = SAMPLE_MARKETPLACE_SERVICES.filter(
-        (s) => !seenIds.has(s.id) && (dbSvcs.length === 0 || !coveredCats.has(s.categoryId)),
-      );
-      return [...primarySvcs, ...fallbackSvcs];
+      return primarySvcs;
     },
-    [activePhone, user, cloudServices],
+    [activePhone, user],
   );
 
   const loadCloudServices = useCallback(async () => {
@@ -544,6 +620,7 @@ function AgriConnectApp() {
 
   const loadCatalog = useCallback(async () => {
     try {
+      cleanupLegacyDemoStorage();
       const [dbCats, dbSvcs, dbRevs, syncedSvcs] = await Promise.all([
         fetchCategories(false),
         fetchActiveServices(),
@@ -554,14 +631,13 @@ function AgriConnectApp() {
       setDbServicesSnapshot(dbSvcs);
       setCloudServices(syncedSvcs);
       setServices(mergeMarketplaceCatalog(dbSvcs, syncedSvcs));
-      setUsingFallbackCatalog(dbSvcs.length === 0);
+      setUsingFallbackCatalog(false);
 
       const localWs = !user && activePhone ? readLocalPhoneWorkspace(activePhone) : null;
-      const localRevs = localWs?.reviews ?? [];
+      const localRevs = (localWs?.reviews ?? []).filter((r) => !r.id.startsWith('rev_demo_'));
       const localRevIds = new Set(localRevs.map((r) => r.id));
       const combinedRevs = [...localRevs, ...dbRevs.filter((r) => !localRevIds.has(r.id))];
-      const revIds = new Set(combinedRevs.map((r) => r.id));
-      setReviews([...combinedRevs, ...DEMO_REVIEWS.filter((r) => !revIds.has(r.id))]);
+      setReviews(combinedRevs);
     } catch (err) {
       console.error('Catalog load notice:', err);
     }
@@ -573,7 +649,7 @@ function AgriConnectApp() {
     const unsubServices = subscribeToActiveServices(
       (dbSvcs) => {
         setDbServicesSnapshot(dbSvcs);
-        setUsingFallbackCatalog(dbSvcs.length === 0);
+        setUsingFallbackCatalog(false);
       },
       (err) => {
         console.warn('Services snapshot fallback:', err);
@@ -586,104 +662,224 @@ function AgriConnectApp() {
     async (currentUid: string) => {
       try {
         const synced = await fetchSyncedBookingsAndNotifications();
-        const localDemoFarmer = !user
-          ? (readLocalPhoneWorkspace(activePhone || '')?.bookings ?? []).filter(
-              (b) => b.farmerId === currentUid && b.id.startsWith('bkg_demo_'),
-            )
-          : readFirebaseDemoBookings(currentUid).filter((b) => b.id.startsWith('bkg_demo_'));
-        const localDemoProvider = !user
-          ? (readLocalPhoneWorkspace(activePhone || '')?.bookings ?? []).filter(
-              (b) => b.providerId === currentUid && b.id.startsWith('bkg_demo_'),
-            )
-          : [];
-
-        setFarmerBookings(mergeBookingsNewest(synced.farmerBookings, localDemoFarmer));
-        setProviderBookings(mergeBookingsNewest(synced.providerBookings, localDemoProvider));
-        setNotifications((prev) => {
-          const syncedIds = new Set(synced.notifications.map((n) => n.id));
-          const localOnly = prev.filter((n) => n.id.startsWith('ntf_demo_') && !syncedIds.has(n.id));
-          return [...synced.notifications, ...localOnly];
-        });
+        setFarmerBookings((prev) =>
+          mergeBookingsNewest(
+            prev.filter((b) => b.farmerId === currentUid),
+            synced.farmerBookings.filter((b) => b.farmerId === currentUid),
+          ),
+        );
+        setProviderBookings((prev) =>
+          mergeBookingsNewest(
+            prev.filter((b) => b.providerId === currentUid),
+            synced.providerBookings.filter((b) => b.providerId === currentUid),
+          ),
+        );
+        setNotifications((prev) =>
+          mergeNotificationsNewest(
+            prev,
+            synced.notifications.filter((n) => n.recipientId === currentUid),
+          ),
+        );
       } catch (err) {
         console.warn('Cloud booking sync notice:', err);
       }
     },
-    [user, activePhone],
+    [],
   );
 
-  const loadUserWorkspace = useCallback(async (currentUser: User, adminFlag: boolean) => {
-    const [{ profile: userProf, privateInfo: priv }, addrs, pSvcs, cloudMineSvcs] =
-      await Promise.all([
+  const loadUserWorkspace = useCallback(
+    async (currentUser: User, adminFlag: boolean) => {
+      const [
+        { profile: userProf, privateInfo: priv },
+        addrs,
+        pSvcs,
+        cloudMineSvcs,
+        fsFarmerB,
+        fsProvB,
+        fsNotifs,
+      ] = await Promise.all([
         fetchUserProfile(currentUser.uid),
         fetchUserAddresses(currentUser.uid).catch(() => [] as SavedAddress[]),
         fetchProviderServices(currentUser.uid),
         fetchMySyncedServices().catch(() => [] as ServiceListing[]),
+        fetchFarmerBookings(currentUser.uid).catch(() => [] as Booking[]),
+        fetchProviderBookings(currentUser.uid).catch(() => [] as Booking[]),
+        fetchNotifications(currentUser.uid).catch(() => [] as AppNotification[]),
       ]);
 
-    try {
-      if (window.localStorage.getItem(BOOKINGS_RESET_KEY) !== 'done') {
-        clearAllLocalBookingsData();
-        window.localStorage.setItem(BOOKINGS_RESET_KEY, 'done');
+      cleanupLegacyDemoStorage();
+      try {
+        if (window.localStorage.getItem(BOOKINGS_RESET_KEY) !== 'done') {
+          clearAllLocalBookingsData();
+          window.localStorage.setItem(BOOKINGS_RESET_KEY, 'done');
+        }
+      } catch {
+        // ignore
       }
-    } catch {
-      // ignore
-    }
 
-    const pSvcIds = new Set(pSvcs.map((s) => s.id));
-    const mergedProvSvcs = [...pSvcs, ...cloudMineSvcs.filter((s) => !pSvcIds.has(s.id))];
-
-    setProfile(userProf);
-    setPrivateInfo(priv);
-    setSavedAddresses(addrs);
-    const roleAddrs = userProf ? addrs.filter((a) => a.roleType === userProf.role) : addrs;
-    const defaultAddr = roleAddrs.find((a) => a.isDefault) || roleAddrs[0] || null;
-    setActiveAddressId(defaultAddr?.id ?? null);
-    setProviderServices(mergedProvSvcs);
-
-    if (userProf) {
-      await syncActorProfileToBackend({
-        email: priv?.email ?? currentUser.email ?? '',
-        phone: priv?.phone ?? '',
-        providerPhone: priv?.providerPhone ?? priv?.phone ?? '',
-        role: userProf.role,
-        displayName: userProf.displayName,
-      });
-
-      const matchedHub = LOCATION_HUBS.find(
-        (h) => h.district === (defaultAddr?.district || userProf.district),
+      const pSvcIds = new Set(pSvcs.map((s) => s.id));
+      const missingInFirestore = cloudMineSvcs.filter(
+        (s) => s.providerId === currentUser.uid && !pSvcIds.has(s.id),
       );
-      if (matchedHub) setSelectedHub(matchedHub);
-      if (userProf.preferredLanguage) {
-        setLanguage(userProf.preferredLanguage);
-        try {
-          window.localStorage.setItem('agriconnect_lang', userProf.preferredLanguage);
-        } catch {
-          // ignore
+      if (missingInFirestore.length > 0) {
+        void Promise.allSettled(missingInFirestore.map((svc) => ensureServiceDocInFirestore(svc)));
+      }
+      const mergedProvSvcs = [...pSvcs, ...cloudMineSvcs.filter((s) => !pSvcIds.has(s.id))];
+
+      setProfile(userProf);
+      setPrivateInfo(priv);
+      setSavedAddresses(addrs);
+      const roleAddrs = userProf ? addrs.filter((a) => a.roleType === userProf.role) : addrs;
+      const defaultAddr = roleAddrs.find((a) => a.isDefault) || roleAddrs[0] || null;
+      setActiveAddressId(defaultAddr?.id ?? null);
+      setProviderServices(mergedProvSvcs);
+
+      // Hydrate bookings & notifications immediately from Firestore first
+      setFarmerBookings((prev) =>
+        mergeBookingsNewest(fsFarmerB, prev.filter((b) => b.farmerId === currentUser.uid)),
+      );
+      setProviderBookings((prev) =>
+        mergeBookingsNewest(fsProvB, prev.filter((b) => b.providerId === currentUser.uid)),
+      );
+      setNotifications((prev) => mergeNotificationsNewest(fsNotifs, prev));
+
+      if (userProf) {
+        await syncActorProfileToBackend({
+          email: priv?.email ?? currentUser.email ?? '',
+          phone: priv?.phone ?? '',
+          providerPhone: priv?.providerPhone ?? priv?.phone ?? '',
+          role: userProf.role,
+          displayName: userProf.displayName,
+        });
+
+        const matchedHub = LOCATION_HUBS.find(
+          (h) => h.district === (defaultAddr?.district || userProf.district),
+        );
+        if (matchedHub) setSelectedHub(matchedHub);
+        if (userProf.preferredLanguage) {
+          setLanguage(userProf.preferredLanguage);
+          try {
+            window.localStorage.setItem('agriconnect_lang', userProf.preferredLanguage);
+          } catch {
+            // ignore
+          }
         }
       }
+
+      await syncCloudBookingsState(currentUser.uid);
+
+      if (adminFlag) {
+        const [uList, cList, sList, bList, rList] = await Promise.all([
+          fetchAllUsersAdmin(),
+          fetchCategories(true),
+          fetchAllServicesAdmin(),
+          fetchAllBookingsAdmin(),
+          fetchAllReportsAdmin(),
+        ]);
+        setAdminUsers(uList);
+        setAdminCategories(cList.length > 0 ? cList : DEFAULT_CATEGORIES);
+        setAdminServices(sList);
+        setAdminBookings(bList);
+        setAdminReports(rList);
+      }
+
+      return { profile: userProf, privateInfo: priv };
+    },
+    [syncCloudBookingsState],
+  );
+
+  // Real-time Firestore bookings & notifications listeners (no page refresh required)
+  useEffect(() => {
+    if (!authReady || !user?.uid || !profile?.uid) {
+      notifHydratedUidRef.current = null;
+      seenNotifIdsRef.current = new Set();
+      provBookingsHydratedUidRef.current = null;
+      seenProvBookingIdsRef.current = new Set();
+      return;
     }
 
-    await syncCloudBookingsState(currentUser.uid);
+    const uid = user.uid;
 
-    if (adminFlag) {
-      const [uList, cList, sList, bList, rList] = await Promise.all([
-        fetchAllUsersAdmin(),
-        fetchCategories(true),
-        fetchAllServicesAdmin(),
-        fetchAllBookingsAdmin(),
-        fetchAllReportsAdmin(),
-      ]);
-      setAdminUsers(uList);
-      setAdminCategories(cList.length > 0 ? cList : DEFAULT_CATEGORIES);
-      setAdminServices(sList);
-      setAdminBookings(bList);
-      setAdminReports(rList);
-    }
+    const unsubNotifs = subscribeToNotifications(
+      uid,
+      (fsNotifs) => {
+        if (notifHydratedUidRef.current !== uid) {
+          notifHydratedUidRef.current = uid;
+          seenNotifIdsRef.current = new Set(
+            fsNotifs.flatMap((n) => [n.id, notificationDedupeKey(n)]),
+          );
+        } else {
+          const freshUnread = fsNotifs.filter(
+            (n) =>
+              !n.isRead &&
+              !seenNotifIdsRef.current.has(n.id) &&
+              !seenNotifIdsRef.current.has(notificationDedupeKey(n)),
+          );
+          fsNotifs.forEach((n) => {
+            seenNotifIdsRef.current.add(n.id);
+            seenNotifIdsRef.current.add(notificationDedupeKey(n));
+          });
+          if (freshUnread.length > 0) {
+            const newest = freshUnread[0];
+            setActionBanner(`${newest.title} — ${newest.message}`);
+          }
+        }
+        setNotifications((prev) => mergeNotificationsNewest(fsNotifs, prev));
+      },
+      (err) => console.warn('Notifications snapshot notice:', err),
+    );
 
-    return { profile: userProf, privateInfo: priv };
-  }, [syncCloudBookingsState]);
+    const unsubRoleBookings =
+      profile.role === 'provider'
+        ? subscribeToProviderBookings(
+            uid,
+            (fsProvBookings) => {
+              const strictMine = fsProvBookings.filter((b) => b.providerId === uid);
+              if (provBookingsHydratedUidRef.current !== uid) {
+                provBookingsHydratedUidRef.current = uid;
+                seenProvBookingIdsRef.current = new Set(strictMine.map((b) => b.id));
+              } else {
+                const freshPending = strictMine.filter(
+                  (b) => b.status === 'pending' && !seenProvBookingIdsRef.current.has(b.id),
+                );
+                strictMine.forEach((b) => seenProvBookingIdsRef.current.add(b.id));
+                if (freshPending.length > 0) {
+                  const newestReq = freshPending[0];
+                  setActionBanner(
+                    `New booking request from ${newestReq.farmerName} for ${newestReq.serviceTitle}.`,
+                  );
+                }
+              }
+              setProviderBookings((prev) =>
+                mergeBookingsNewest(
+                  strictMine,
+                  prev.filter((b) => b.providerId === uid),
+                ),
+              );
+            },
+            (err) => console.warn('Provider bookings snapshot notice:', err),
+          )
+        : subscribeToFarmerBookings(
+            uid,
+            (fsFarmerBookings) => {
+              const strictMine = fsFarmerBookings.filter((b) => b.farmerId === uid);
+              setFarmerBookings((prev) =>
+                mergeBookingsNewest(
+                  strictMine,
+                  prev.filter((b) => b.farmerId === uid),
+                ),
+              );
+            },
+            (err) => console.warn('Farmer bookings snapshot notice:', err),
+          );
 
-  // Real-time SSE bookings, status updates & notifications sync for BOTH Firebase and Phone/Demo users
+    return () => {
+      unsubNotifs();
+      unsubRoleBookings();
+    };
+  }, [authReady, user?.uid, profile?.uid, profile?.role]);
+
+  // Real-time SSE bookings, status updates & notifications sync for BOTH Firebase and Phone users
   useEffect(() => {
     if (!authReady || !profile?.uid) return;
     if (!user?.uid && backendSessionVersion === 0) return;
@@ -705,14 +901,20 @@ function AgriConnectApp() {
         if (incoming.farmerId === profile.uid) {
           setFarmerBookings((prev) => upsertBookingInList(prev, incoming));
         }
-        if (incoming.providerId === profile.uid || incoming.farmerId !== profile.uid) {
+        if (incoming.providerId === profile.uid) {
           setProviderBookings((prev) => upsertBookingInList(prev, incoming));
         }
-        if (event.notification) {
+        if (event.notification && event.notification.recipientId === profile.uid) {
           const nextNotif = event.notification;
-          setNotifications((prev) =>
-            prev.some((n) => n.id === nextNotif.id) ? prev : [nextNotif, ...prev],
-          );
+          const dedupeKey = notificationDedupeKey(nextNotif);
+          const alreadySeen =
+            seenNotifIdsRef.current.has(nextNotif.id) || seenNotifIdsRef.current.has(dedupeKey);
+          seenNotifIdsRef.current.add(nextNotif.id);
+          seenNotifIdsRef.current.add(dedupeKey);
+          setNotifications((prev) => mergeNotificationsNewest(prev, [nextNotif]));
+          if (!alreadySeen && !nextNotif.isRead) {
+            setActionBanner(`${nextNotif.title} — ${nextNotif.message}`);
+          }
         }
       },
       onServiceEvent: () => {
@@ -755,6 +957,7 @@ function AgriConnectApp() {
       setUser(nextUser);
       if (!nextUser) {
         setIsAdmin(false);
+        cleanupLegacyDemoStorage();
         const storedPhone = getStoredActivePhone();
         const storedVerified = getStoredOtpVerified();
         try {
@@ -765,8 +968,7 @@ function AgriConnectApp() {
         } catch {
           // ignore
         }
-        const rawWs = storedVerified && storedPhone ? readLocalPhoneWorkspace(storedPhone) : null;
-        const existingWs = rawWs ? ensureDemoProviderFullCatalog(rawWs, language) : null;
+        const existingWs = storedVerified && storedPhone ? readLocalPhoneWorkspace(storedPhone) : null;
         if (existingWs) {
           applyLocalWorkspace(existingWs);
           setOtpVerified(true);
@@ -986,21 +1188,10 @@ function AgriConnectApp() {
         // ignore
       }
 
-      const digits = normalizePhoneDigits(verifiedPhone);
-      const rawExistingWs = readLocalPhoneWorkspace(verifiedPhone);
-      const existingWs = rawExistingWs ? ensureDemoProviderFullCatalog(rawExistingWs, language) : null;
-      const demoSeedWs =
-        !existingWs && digits === DEMO_FARMER_DIGITS
-          ? buildDemoFarmerWorkspace(language)
-          : !existingWs && digits === DEMO_PROVIDER_DIGITS
-            ? buildDemoProviderWorkspace(language)
-            : null;
-      const resolvedWs = existingWs ?? demoSeedWs;
+      cleanupLegacyDemoStorage();
+      const resolvedWs = readLocalPhoneWorkspace(verifiedPhone);
 
       if (resolvedWs) {
-        if (!existingWs && demoSeedWs) {
-          writeLocalPhoneWorkspace(verifiedPhone, demoSeedWs);
-        }
         const allowed = getAllowedRolesForProfile(resolvedWs.profile);
         let targetRole = resolvedWs.profile.role;
         if (selectedSelection === 'farmer' || selectedSelection === 'provider') {
@@ -1041,47 +1232,6 @@ function AgriConnectApp() {
     }
 
     return 'needs_onboarding';
-  };
-
-  const handleDemoQuickLogin = async (targetRole: 'farmer' | 'provider') => {
-    const demoPhone = targetRole === 'provider' ? DEMO_PROVIDER_PHONE : DEMO_FARMER_PHONE;
-    const rawExistingWs = readLocalPhoneWorkspace(demoPhone);
-    const existingWs = rawExistingWs ? ensureDemoProviderFullCatalog(rawExistingWs, language) : null;
-    const hasMeaningfulData =
-      existingWs &&
-      (targetRole === 'provider'
-        ? existingWs.services.length > 0 || existingWs.bookings.length > 0
-        : existingWs.bookings.length > 0 || (existingWs.addresses?.length ?? 0) > 0);
-
-    const freshWs: LocalPhoneWorkspace =
-      targetRole === 'provider'
-        ? buildDemoProviderWorkspace(language)
-        : buildDemoFarmerWorkspace(language);
-
-    const chosenWs: LocalPhoneWorkspace = hasMeaningfulData && existingWs
-      ? {
-          ...existingWs,
-          profile: { ...existingWs.profile, role: targetRole, preferredLanguage: language },
-        }
-      : freshWs;
-
-    if (user) {
-      await logOut();
-    }
-    await ensurePhoneApiSession({
-      phone: demoPhone,
-      role: targetRole,
-      displayName: chosenWs.profile.displayName,
-    });
-    setBackendSessionVersion((v) => v + 1);
-    writeLocalPhoneWorkspace(demoPhone, chosenWs);
-    setLoginSelectedRole(targetRole);
-    setActivePhone(demoPhone);
-    persistPhoneSession(demoPhone, true);
-    applyLocalWorkspace(chosenWs);
-    setOtpVerified(true);
-    setActiveView(targetRole === 'provider' ? 'provider' : 'marketplace');
-    setActionBanner(xt.demoLoadedBanner);
   };
 
   const handleSignOut = async () => {
@@ -1568,6 +1718,75 @@ function AgriConnectApp() {
       Number.isFinite(params.farmerLat) &&
       Number.isFinite(params.farmerLng);
 
+    if (user) {
+      let svcInFirestore =
+        dbServicesSnapshot.some((s) => s.id === params.service.id) ||
+        (await doesServiceExistInFirestore(params.service.id));
+
+      if (!svcInFirestore && params.service.providerId === user.uid) {
+        await ensureServiceDocInFirestore(params.service)
+          .then(() => {
+            svcInFirestore = true;
+          })
+          .catch(() => null);
+      }
+
+      if (svcInFirestore) {
+        const fsCreated = await createBookingWithNotification({
+          service: params.service,
+          farmerId: user.uid,
+          farmerName: cleanFarmerName,
+          farmerPhone: privateInfo?.phone || activePhone || 'Not provided',
+          farmerLat: hasPermittedCoords ? params.farmerLat : undefined,
+          farmerLng: hasPermittedCoords ? params.farmerLng : undefined,
+          locationPermissionGranted: permissionGranted,
+          serviceType: resolvedServiceType,
+          serviceDetails: cleanDetails,
+          scheduledDate: params.scheduledDate,
+          scheduledTime: params.scheduledTime,
+          serviceLocation: params.serviceLocation,
+          quantity: params.quantity,
+          selectedPriceUnit: chosenUnit,
+          selectedUnitPrice: unitPrice,
+          notes: params.notes,
+          payNowTestMode: params.payNowTestMode,
+        });
+
+        setFarmerBookings((prev) => upsertBookingInList(prev, fsCreated.booking));
+        if (fsCreated.booking.providerId === profile.uid) {
+          setProviderBookings((prev) => upsertBookingInList(prev, fsCreated.booking));
+        }
+        if (fsCreated.farmerNotification) {
+          seenNotifIdsRef.current.add(fsCreated.farmerNotification.id);
+          seenNotifIdsRef.current.add(notificationDedupeKey(fsCreated.farmerNotification));
+          setNotifications((prev) => mergeNotificationsNewest([fsCreated.farmerNotification!], prev));
+        }
+        seenNotifIdsRef.current.add(fsCreated.providerNotification.id);
+        seenNotifIdsRef.current.add(notificationDedupeKey(fsCreated.providerNotification));
+
+        void createSyncedBooking({
+          id: fsCreated.booking.id,
+          service: params.service,
+          farmerName: cleanFarmerName,
+          farmerPhone: privateInfo?.phone || activePhone || 'Not provided',
+          farmerLat: hasPermittedCoords ? params.farmerLat : undefined,
+          farmerLng: hasPermittedCoords ? params.farmerLng : undefined,
+          locationPermissionGranted: permissionGranted,
+          serviceType: resolvedServiceType,
+          serviceDetails: cleanDetails,
+          scheduledDate: params.scheduledDate,
+          scheduledTime: params.scheduledTime,
+          serviceLocation: params.serviceLocation,
+          quantity: params.quantity,
+          selectedPriceUnit: chosenUnit,
+          selectedUnitPrice: unitPrice,
+          notes: params.notes,
+          payNowTestMode: params.payNowTestMode,
+        }).catch((err) => console.warn('Cloud SQL booking mirror notice:', err));
+        return;
+      }
+    }
+
     if (!user) {
       const wsPhone = activePhone || privateInfo?.phone || '';
       if (wsPhone) {
@@ -1579,7 +1798,6 @@ function AgriConnectApp() {
       }
     }
 
-    const demoProviderMeta = DEMO_PROVIDER_CONTACTS[params.service.providerId];
     const matchedLocalProvider = !user
       ? readAllLocalProviderWorkspaces().find(
           (entry) =>
@@ -1591,7 +1809,6 @@ function AgriConnectApp() {
       : undefined;
 
     const resolvedProviderPhone =
-      demoProviderMeta?.phone ||
       matchedLocalProvider?.ws.privateInfo.providerPhone ||
       matchedLocalProvider?.ws.privateInfo.phone ||
       '';
@@ -1629,6 +1846,25 @@ function AgriConnectApp() {
 
   const handleCancelBooking = async (booking: Booking) => {
     if (!profile) return;
+
+    if (user && (await doesBookingExistInFirestore(booking.id))) {
+      const fsUpdated = await updateBookingStatusWithNotification({
+        booking,
+        actorUid: user.uid,
+        actorRole: 'farmer',
+        nextStatus: 'cancelled',
+      });
+      setFarmerBookings((prev) => upsertBookingInList(prev, fsUpdated.booking));
+      if (fsUpdated.booking.providerId === profile.uid) {
+        setProviderBookings((prev) => upsertBookingInList(prev, fsUpdated.booking));
+      }
+      void updateSyncedBookingStatus({
+        bookingId: booking.id,
+        nextStatus: 'cancelled',
+      }).catch(() => null);
+      return;
+    }
+
     if (!user) {
       const wsPhone = activePhone || privateInfo?.phone || '';
       if (wsPhone) {
@@ -1639,48 +1875,18 @@ function AgriConnectApp() {
         }).catch(() => null);
       }
     }
-    try {
-      const { booking: updated, notification } = await updateSyncedBookingStatus({
-        bookingId: booking.id,
-        nextStatus: 'cancelled',
-      });
-      setFarmerBookings((prev) => upsertBookingInList(prev, updated));
-      if (updated.providerId === profile.uid || providerBookings.some((b) => b.id === updated.id)) {
-        setProviderBookings((prev) => upsertBookingInList(prev, updated));
-      }
-      if (notification) {
-        setNotifications((prev) =>
-          prev.some((n) => n.id === notification.id) ? prev : [notification, ...prev],
-        );
-      }
-      return;
-    } catch (err) {
-      const msg = err instanceof Error ? err.message : '';
-      if (!booking.id.startsWith('bkg_demo_') && !msg.toLowerCase().includes('no longer exists')) {
-        throw err;
-      }
+    const { booking: updated, notification } = await updateSyncedBookingStatus({
+      bookingId: booking.id,
+      nextStatus: 'cancelled',
+    });
+    setFarmerBookings((prev) => upsertBookingInList(prev, updated));
+    if (updated.providerId === profile.uid) {
+      setProviderBookings((prev) => upsertBookingInList(prev, updated));
     }
-
-    // Fallback for local showcase demo cards not stored in Cloud SQL
-    const nowIso = new Date().toISOString();
-    const cancelledCopy: Booking = {
-      ...booking,
-      status: 'cancelled',
-      paymentStatus: booking.paymentStatus === 'paid_test' ? 'refunded' : booking.paymentStatus,
-      updatedAt: nowIso,
-    };
-    setFarmerBookings((prev) => upsertBookingInList(prev, cancelledCopy));
-    if (!user && activePhone) {
-      const ws = readLocalPhoneWorkspace(activePhone);
-      if (ws) {
-        writeLocalPhoneWorkspace(activePhone, {
-          ...ws,
-          bookings: upsertBookingInList(ws.bookings, cancelledCopy),
-        });
-      }
-    } else if (user) {
-      const fbDemo = readFirebaseDemoBookings(user.uid);
-      writeFirebaseDemoBookings(user.uid, upsertBookingInList(fbDemo, cancelledCopy));
+    if (notification) {
+      setNotifications((prev) =>
+        prev.some((n) => n.id === notification.id) ? prev : [notification, ...prev],
+      );
     }
   };
 
@@ -1700,13 +1906,26 @@ function AgriConnectApp() {
       createdAt: nowIso,
     };
 
-    try {
-      const updated = await markSyncedBookingReviewed(booking.id);
-      setFarmerBookings((prev) => upsertBookingInList(prev, updated));
-    } catch {
+    if (user && (await doesBookingExistInFirestore(booking.id))) {
+      await submitReviewAtomic({
+        booking,
+        farmerName: cleanFarmerName,
+        rating: newReview.rating,
+        comment: newReview.comment,
+      });
       setFarmerBookings((prev) =>
         prev.map((b) => (b.id === booking.id ? { ...b, hasReview: true, updatedAt: nowIso } : b)),
       );
+      void markSyncedBookingReviewed(booking.id).catch(() => null);
+    } else {
+      try {
+        const updated = await markSyncedBookingReviewed(booking.id);
+        setFarmerBookings((prev) => upsertBookingInList(prev, updated));
+      } catch {
+        setFarmerBookings((prev) =>
+          prev.map((b) => (b.id === booking.id ? { ...b, hasReview: true, updatedAt: nowIso } : b)),
+        );
+      }
     }
 
     setReviews((prev) => [newReview, ...prev.filter((r) => r.id !== newReview.id)]);
@@ -1760,6 +1979,83 @@ function AgriConnectApp() {
     const resolvedId = params.existing?.id ?? makeId('svc');
     const provPhone = privateInfo?.providerPhone || privateInfo?.phone || activePhone || '';
 
+    if (user) {
+      await createOrUpdateService({
+        id: resolvedId,
+        existing: params.existing ?? null,
+        providerId: user.uid,
+        providerName: resolvedProviderName,
+        providerVerified: profile.verificationStatus === 'verified',
+        listingType: params.listingType,
+        categoryId: params.categoryId,
+        categoryName: params.categoryName,
+        subcategory: params.subcategory,
+        title: params.title,
+        brand: params.brand,
+        horsepower: params.horsepower,
+        tractorCategory: params.tractorCategory,
+        description: params.description,
+        price: params.price,
+        priceUnit: params.priceUnit,
+        pricePerHour: params.pricePerHour,
+        pricePerAcre: params.pricePerAcre,
+        pricePerDay: params.pricePerDay,
+        additionalCharges: params.additionalCharges,
+        location: params.location,
+        district: params.district,
+        lat: params.lat,
+        lng: params.lng,
+        coverageRadiusKm: params.coverageRadiusKm,
+        equipmentDetails: params.equipmentDetails,
+        licenceInfo: params.licenceInfo,
+        imageKey: params.imageKey,
+        photoUrls: params.photoUrls,
+        isAvailable: params.isAvailable,
+        isDisabled: params.isDisabled,
+      });
+
+      const refreshedSvcs = await fetchProviderServices(user.uid);
+      setProviderServices(refreshedSvcs);
+
+      void upsertSyncedService({
+        id: resolvedId,
+        providerId: user.uid,
+        providerName: resolvedProviderName,
+        providerPhone: provPhone,
+        providerVerified: profile.verificationStatus === 'verified',
+        listingType: params.listingType,
+        categoryId: params.categoryId,
+        categoryName: params.categoryName,
+        subcategory: params.subcategory,
+        title: params.title,
+        brand: params.brand,
+        horsepower: params.horsepower,
+        tractorCategory: params.tractorCategory,
+        description: params.description,
+        price: params.price,
+        priceUnit: params.priceUnit,
+        pricePerHour: params.pricePerHour,
+        pricePerAcre: params.pricePerAcre,
+        pricePerDay: params.pricePerDay,
+        additionalCharges: params.additionalCharges,
+        location: params.location,
+        district: params.district,
+        lat: params.lat,
+        lng: params.lng,
+        coverageRadiusKm: params.coverageRadiusKm,
+        equipmentDetails: params.equipmentDetails,
+        licenceInfo: params.licenceInfo,
+        imageKey: params.imageKey,
+        photoUrls: params.photoUrls,
+        isAvailable: params.isAvailable,
+        isDisabled: params.isDisabled,
+        isActive: true,
+      })
+        .then(() => loadCloudServices())
+        .catch((err) => console.warn('Cloud SQL service mirror notice:', err));
+      return;
+    }
+
     const savedToCloud = await upsertSyncedService({
       id: resolvedId,
       providerId: profile.uid,
@@ -1797,60 +2093,22 @@ function AgriConnectApp() {
 
     await loadCloudServices();
 
-    if (!user) {
-      const wsPhone = activePhone || privateInfo?.phone || '9999999999';
-      const existingWs = readLocalPhoneWorkspace(wsPhone);
-      if (existingWs) {
-        const nextServices = params.existing
-          ? existingWs.services.map((s) => (s.id === savedToCloud.id ? savedToCloud : s))
-          : [savedToCloud, ...existingWs.services];
-        const nextWs = { ...existingWs, services: nextServices };
-        writeLocalPhoneWorkspace(wsPhone, nextWs);
-        applyLocalWorkspace(nextWs);
-      } else {
-        setProviderServices((prev) =>
-          params.existing
-            ? prev.map((s) => (s.id === savedToCloud.id ? savedToCloud : s))
-            : [savedToCloud, ...prev],
-        );
-      }
-      return;
+    const wsPhone = activePhone || privateInfo?.phone || '9999999999';
+    const existingWs = readLocalPhoneWorkspace(wsPhone);
+    if (existingWs) {
+      const nextServices = params.existing
+        ? existingWs.services.map((s) => (s.id === savedToCloud.id ? savedToCloud : s))
+        : [savedToCloud, ...existingWs.services];
+      const nextWs = { ...existingWs, services: nextServices };
+      writeLocalPhoneWorkspace(wsPhone, nextWs);
+      applyLocalWorkspace(nextWs);
+    } else {
+      setProviderServices((prev) =>
+        params.existing
+          ? prev.map((s) => (s.id === savedToCloud.id ? savedToCloud : s))
+          : [savedToCloud, ...prev],
+      );
     }
-
-    await createOrUpdateService({
-      existing: params.existing ?? savedToCloud,
-      providerId: user.uid,
-      providerName: resolvedProviderName,
-      providerVerified: profile.verificationStatus === 'verified',
-      listingType: params.listingType,
-      categoryId: params.categoryId,
-      categoryName: params.categoryName,
-      subcategory: params.subcategory,
-      title: params.title,
-      brand: params.brand,
-      horsepower: params.horsepower,
-      tractorCategory: params.tractorCategory,
-      description: params.description,
-      price: params.price,
-      priceUnit: params.priceUnit,
-      pricePerHour: params.pricePerHour,
-      pricePerAcre: params.pricePerAcre,
-      pricePerDay: params.pricePerDay,
-      additionalCharges: params.additionalCharges,
-      location: params.location,
-      district: params.district,
-      lat: params.lat,
-      lng: params.lng,
-      coverageRadiusKm: params.coverageRadiusKm,
-      equipmentDetails: params.equipmentDetails,
-      licenceInfo: params.licenceInfo,
-      imageKey: params.imageKey,
-      photoUrls: params.photoUrls,
-      isAvailable: params.isAvailable,
-      isDisabled: params.isDisabled,
-    });
-    const refreshedSvcs = await fetchProviderServices(user.uid);
-    setProviderServices(refreshedSvcs);
   };
 
   const handleToggleAvailability = async (svc: ServiceListing) => {
@@ -1935,6 +2193,30 @@ function AgriConnectApp() {
     const providerPhone = privateInfo?.providerPhone || privateInfo?.phone || '';
     const providerPhotoUrl = profile.providerPhotoUrl || profile.photoUrl || '';
 
+    if (user && (await doesBookingExistInFirestore(booking.id))) {
+      const fsUpdated = await updateBookingStatusWithNotification({
+        booking,
+        actorUid: user.uid,
+        actorRole: 'provider',
+        nextStatus,
+        rejectionReason,
+        providerPhone,
+        providerPhotoUrl,
+      });
+      setProviderBookings((prev) => upsertBookingInList(prev, fsUpdated.booking));
+      if (fsUpdated.booking.farmerId === profile.uid) {
+        setFarmerBookings((prev) => upsertBookingInList(prev, fsUpdated.booking));
+      }
+      void updateSyncedBookingStatus({
+        bookingId: booking.id,
+        nextStatus,
+        rejectionReason,
+        providerPhone,
+        providerPhotoUrl,
+      }).catch(() => null);
+      return;
+    }
+
     if (!user) {
       const wsPhone = activePhone || privateInfo?.phone || '';
       if (wsPhone) {
@@ -1946,48 +2228,16 @@ function AgriConnectApp() {
       }
     }
 
-    try {
-      const { booking: updated } = await updateSyncedBookingStatus({
-        bookingId: booking.id,
-        nextStatus,
-        rejectionReason,
-        providerPhone,
-        providerPhotoUrl,
-      });
-      setProviderBookings((prev) => upsertBookingInList(prev, updated));
-      if (updated.farmerId === profile.uid || farmerBookings.some((b) => b.id === updated.id)) {
-        setFarmerBookings((prev) => upsertBookingInList(prev, updated));
-      }
-      return;
-    } catch (err) {
-      const msg = err instanceof Error ? err.message : '';
-      if (!booking.id.startsWith('bkg_demo_') && !msg.toLowerCase().includes('no longer exists')) {
-        throw err;
-      }
-    }
-
-    // Fallback for local showcase demo cards not stored in Cloud SQL
-    const nowIso = new Date().toISOString();
-    const updatedLocal: Booking = {
-      ...booking,
-      status: nextStatus,
-      ...(nextStatus === 'accepted' ? { providerPhone, providerPhotoUrl } : {}),
-      ...(nextStatus === 'rejected' && rejectionReason ? { rejectionReason } : {}),
-      paymentStatus:
-        nextStatus === 'rejected' && booking.paymentStatus === 'paid_test'
-          ? 'refunded'
-          : booking.paymentStatus,
-      updatedAt: nowIso,
-    };
-    setProviderBookings((prev) => upsertBookingInList(prev, updatedLocal));
-    if (!user && activePhone) {
-      const ws = readLocalPhoneWorkspace(activePhone);
-      if (ws) {
-        writeLocalPhoneWorkspace(activePhone, {
-          ...ws,
-          bookings: upsertBookingInList(ws.bookings, updatedLocal),
-        });
-      }
+    const { booking: updated } = await updateSyncedBookingStatus({
+      bookingId: booking.id,
+      nextStatus,
+      rejectionReason,
+      providerPhone,
+      providerPhotoUrl,
+    });
+    setProviderBookings((prev) => upsertBookingInList(prev, updated));
+    if (updated.farmerId === profile.uid) {
+      setFarmerBookings((prev) => upsertBookingInList(prev, updated));
     }
   };
 
@@ -2018,7 +2268,7 @@ function AgriConnectApp() {
     if (!user || !isAdmin) return;
     await adminSeedCatalog(user.uid);
     await Promise.all([loadCatalog(), loadUserWorkspace(user, true)]);
-    setActionBanner('14 categories and regional tractor/service listings published to Firestore.');
+    setActionBanner('14 agricultural categories synced to Firestore.');
   };
 
   const handleVerifyProvider = async (targetUser: UserProfile, status: VerificationStatus) => {
@@ -2089,6 +2339,12 @@ function AgriConnectApp() {
 
   const handleClearBookings = async () => {
     clearAllLocalBookingsData();
+    if (user) {
+      await clearAllUserBookings({
+        bookings: [...farmerBookings, ...providerBookings],
+        notifications,
+      }).catch(() => null);
+    }
     await clearSyncedBookings().catch(() => null);
     setFarmerBookings([]);
     setProviderBookings([]);
@@ -2096,150 +2352,19 @@ function AgriConnectApp() {
     await loadCatalog();
   };
 
-  const handleLoadDemoData = async () => {
-    if (!profile) return;
 
-    if (!user) {
-      const wsPhone = activePhone || privateInfo?.phone || '9999999999';
-      const existingWs = readLocalPhoneWorkspace(wsPhone);
-      const baseAddresses = existingWs?.addresses ?? savedAddresses;
-      const baseServices = existingWs?.services ?? providerServices;
-      const baseBookings = existingWs?.bookings ?? farmerBookings;
-      const baseNotifications = existingWs?.notifications ?? notifications;
-      const baseReviews = existingWs?.reviews ?? [];
-
-      if (profile.role === 'provider') {
-        const demoProv = buildDemoProviderDataset({
-          uid: profile.uid,
-          providerName: getProviderNameForProfile(profile, 'Mahesh Kumar'),
-          businessName: profile.businessName || getProviderNameForProfile(profile, 'Kaveri Agro Machinery'),
-          providerPhone: privateInfo?.providerPhone || privateInfo?.phone || DEMO_PROVIDER_PHONE,
-        });
-        const addrIds = new Set(baseAddresses.map((a) => a.id));
-        const svcIds = new Set(baseServices.map((s) => s.id));
-        const bkgIds = new Set(baseBookings.map((b) => b.id));
-        const ntfIds = new Set(baseNotifications.map((n) => n.id));
-        const hasDefaultAddr = baseAddresses.some((a) => a.roleType === 'provider' && a.isDefault);
-
-        const mergedAddrs = [
-          ...baseAddresses,
-          ...demoProv.addresses
-            .filter((a) => !addrIds.has(a.id))
-            .map((a, idx) => ({ ...a, isDefault: !hasDefaultAddr && idx === 0 })),
-        ];
-        const mergedSvcs = [
-          ...baseServices,
-          ...demoProv.services.filter((s) => !svcIds.has(s.id)),
-        ];
-        const mergedBkgs = [
-          ...demoProv.bookings.filter((b) => !bkgIds.has(b.id)),
-          ...baseBookings,
-        ];
-        const mergedNotifs = [
-          ...demoProv.notifications.filter((n) => !ntfIds.has(n.id)),
-          ...baseNotifications,
-        ];
-        const nextWs: LocalPhoneWorkspace = {
-          profile,
-          privateInfo: privateInfo ?? {
-            uid: profile.uid,
-            email: '',
-            phone: wsPhone,
-            providerPhone: wsPhone,
-            address: formatSavedAddress(mergedAddrs[0]),
-            updatedAt: new Date().toISOString(),
-          },
-          addresses: mergedAddrs,
-          activeAddressId: existingWs?.activeAddressId || mergedAddrs.find((a) => a.isDefault)?.id,
-          services: mergedSvcs,
-          bookings: mergedBkgs,
-          reviews: baseReviews,
-          notifications: mergedNotifs,
-        };
-        writeLocalPhoneWorkspace(wsPhone, nextWs);
-        applyLocalWorkspace(nextWs);
-      } else {
-        const demoFarm = buildDemoFarmerDataset({
-          uid: profile.uid,
-          farmerName: getFarmerNameForProfile(profile, 'Ramesh Gowda'),
-          farmerPhone: privateInfo?.phone || wsPhone || DEMO_FARMER_PHONE,
-        });
-        const addrIds = new Set(baseAddresses.map((a) => a.id));
-        const bkgIds = new Set(baseBookings.map((b) => b.id));
-        const ntfIds = new Set(baseNotifications.map((n) => n.id));
-        const revIds = new Set(baseReviews.map((r) => r.id));
-        const hasDefaultAddr = baseAddresses.some((a) => a.roleType === 'farmer' && a.isDefault);
-
-        const mergedAddrs = [
-          ...baseAddresses,
-          ...demoFarm.addresses
-            .filter((a) => !addrIds.has(a.id))
-            .map((a, idx) => ({ ...a, isDefault: !hasDefaultAddr && idx === 0 })),
-        ];
-        const mergedBkgs = [
-          ...demoFarm.bookings.filter((b) => !bkgIds.has(b.id)),
-          ...baseBookings,
-        ];
-        const mergedNotifs = [
-          ...demoFarm.notifications.filter((n) => !ntfIds.has(n.id)),
-          ...baseNotifications,
-        ];
-        const mergedRevs = [
-          ...baseReviews,
-          ...DEMO_REVIEWS.filter((r) => !revIds.has(r.id)),
-        ];
-        const nextWs: LocalPhoneWorkspace = {
-          profile,
-          privateInfo: privateInfo ?? {
-            uid: profile.uid,
-            email: '',
-            phone: wsPhone,
-            providerPhone: '',
-            address: formatSavedAddress(mergedAddrs[0]),
-            updatedAt: new Date().toISOString(),
-          },
-          addresses: mergedAddrs,
-          activeAddressId: existingWs?.activeAddressId || mergedAddrs.find((a) => a.isDefault)?.id,
-          services: baseServices,
-          bookings: mergedBkgs,
-          reviews: mergedRevs,
-          notifications: mergedNotifs,
-        };
-        writeLocalPhoneWorkspace(wsPhone, nextWs);
-        applyLocalWorkspace(nextWs);
-      }
-      setActionBanner(xt.demoLoadedBanner);
-      return;
-    }
-
-    await seedDemoWorkspaceForFirebaseUser({
-      uid: user.uid,
-      role: profile.role,
-      isAdmin,
-      isVerifiedProvider: profile.verificationStatus === 'verified',
-      farmerName: getFarmerNameForProfile(profile, user.displayName || 'Ramesh Gowda'),
-      farmerPhone: privateInfo?.phone || DEMO_FARMER_PHONE,
-      providerName: getProviderNameForProfile(profile, user.displayName || 'Mahesh Kumar'),
-      businessName: profile.businessName || 'Kaveri Agro Machinery',
-      providerPhone: privateInfo?.providerPhone || privateInfo?.phone || DEMO_PROVIDER_PHONE,
-      existingAddresses: savedAddresses,
-      existingServices: providerServices,
-      existingBookings: profile.role === 'provider' ? providerBookings : farmerBookings,
-    });
-    await Promise.all([loadCatalog(), loadUserWorkspace(user, isAdmin)]);
-    setActionBanner(xt.demoLoadedBanner);
-  };
 
   if (!authReady) {
     return (
-      <div className="min-h-screen flex flex-col bg-[#F7F9F7] text-[#111C16]">
-        <header className="bg-white border-b border-[#E2E8E4]">
+      <div className="relative min-h-screen flex flex-col text-[#111C16] dark:text-[#EDF5EF] transition-colors">
+        <SiteBackground />
+        <header className="relative z-10 bg-white/90 dark:bg-[#0D1410]/90 backdrop-blur border-b border-[#E2E8E4] dark:border-[#26362C]">
           <div className="max-w-[1280px] mx-auto px-4 sm:px-6 h-16 flex items-center gap-2.5">
             <AgriConnectLogo />
           </div>
         </header>
-        <div className="max-w-[1280px] w-full mx-auto px-6 py-16">
-          <div className="h-64 bg-white border border-[#E2E8E4] rounded-xl animate-pulse" />
+        <div className="relative z-10 max-w-[1280px] w-full mx-auto px-6 py-16">
+          <div className="h-64 bg-white/90 dark:bg-[#131D17] backdrop-blur border border-[#E2E8E4] dark:border-[#26362C] rounded-xl animate-pulse" />
         </div>
       </div>
     );
@@ -2257,7 +2382,6 @@ function AgriConnectApp() {
         onChangeLanguage={handleLanguageChange}
         t={t}
         onPhoneOtpVerified={handlePhoneOtpVerified}
-        onDemoQuickLogin={handleDemoQuickLogin}
         onSignInGoogle={handleSignIn}
         onSignOut={handleSignOut}
         onCompleteOnboarding={handleSaveProfile}
@@ -2273,7 +2397,8 @@ function AgriConnectApp() {
   };
 
   return (
-    <div className="min-h-screen flex flex-col bg-[#F7F9F7] text-[#111C16]">
+    <div className="relative min-h-screen flex flex-col text-[#111C16] dark:text-[#EDF5EF] transition-colors">
+      <SiteBackground />
       <TopNav
         activeView={activeView}
         onNavigate={handleNavigate}
@@ -2291,7 +2416,7 @@ function AgriConnectApp() {
       {mapsQuotaExceeded && (
         <div
           role="alert"
-          className="sticky top-16 z-20 bg-amber-50 border-b border-amber-300 px-4 py-2.5 text-center text-xs font-medium text-amber-950"
+          className="sticky top-16 z-20 bg-amber-50 dark:bg-amber-950/90 border-b border-amber-300 dark:border-amber-700 px-4 py-2.5 text-center text-xs font-medium text-amber-950 dark:text-amber-100"
         >
           Map usage limit reached for this Google Maps preview key.{' '}
           <a
@@ -2307,8 +2432,24 @@ function AgriConnectApp() {
       )}
 
       {actionBanner && (
-        <div className="bg-emerald-50 border-b border-emerald-700/20 px-4 py-2 text-center text-xs font-medium text-emerald-900 flex items-center justify-center gap-4">
+        <div
+          role="status"
+          aria-live="polite"
+          className="sticky top-16 z-30 bg-emerald-50/95 dark:bg-emerald-950/95 backdrop-blur border-b border-emerald-700/25 dark:border-emerald-700/60 px-4 py-2.5 text-center text-xs font-medium text-emerald-950 dark:text-emerald-100 shadow-sm flex flex-wrap items-center justify-center gap-3"
+        >
           <span>{actionBanner}</span>
+          {unreadNotificationCount > 0 && (
+            <button
+              type="button"
+              onClick={() => {
+                setActionBanner(null);
+                setShowNotificationsModal(true);
+              }}
+              className="px-2 py-0.5 rounded bg-emerald-700 text-white font-semibold hover:bg-emerald-800 cursor-pointer"
+            >
+              View
+            </button>
+          )}
           <button
             type="button"
             onClick={() => setActionBanner(null)}
@@ -2319,7 +2460,7 @@ function AgriConnectApp() {
         </div>
       )}
 
-      <main className="flex-1">
+      <main className="relative z-10 flex-1">
         {activeView === 'marketplace' && profile.role === 'farmer' ? (
           <MarketplaceView
             user={user}
@@ -2357,7 +2498,6 @@ function AgriConnectApp() {
             onCancelBooking={handleCancelBooking}
             onSubmitReview={handleSubmitReview}
             onBrowseMarketplace={() => setActiveView('marketplace')}
-            onLoadDemoData={handleLoadDemoData}
           />
         ) : activeView === 'admin' && isAdmin ? (
           <AdminConsoleView
@@ -2390,7 +2530,6 @@ function AgriConnectApp() {
             onToggleDisabled={handleToggleDisabled}
             onDeleteService={handleDeleteService}
             onUpdateBookingStatus={handleProviderBookingStatus}
-            onLoadDemoData={handleLoadDemoData}
           />
         ) : (
           <MarketplaceView
@@ -2421,8 +2560,8 @@ function AgriConnectApp() {
         )}
       </main>
 
-      <footer className="border-t border-[#E2E8E4] bg-white mt-12">
-        <div className="max-w-[1280px] mx-auto px-4 sm:px-6 py-6 flex flex-col sm:flex-row items-center justify-between gap-4 text-xs text-[#4A5951]">
+      <footer className="relative z-10 border-t border-[#E2E8E4] dark:border-[#26362C] bg-white/90 dark:bg-[#0D1410]/90 backdrop-blur mt-12 transition-colors">
+        <div className="max-w-[1280px] mx-auto px-4 sm:px-6 py-6 flex flex-col sm:flex-row items-center justify-between gap-4 text-xs text-[#4A5951] dark:text-[#9BB0A3]">
           <div className="flex items-center gap-2">
             <AgriConnectLogo size="sm" showWordmark={false} />
             <span>villageAgriConnect — Connecting Farmers with the Services They Need</span>
@@ -2432,7 +2571,7 @@ function AgriConnectApp() {
               <button
                 type="button"
                 onClick={() => handleNavigate('provider')}
-                className="hover:text-[#111C16] cursor-pointer"
+                className="hover:text-[#111C16] dark:hover:text-[#EDF5EF] cursor-pointer"
               >
                 {t.nav.providerHub}
               </button>
@@ -2441,14 +2580,14 @@ function AgriConnectApp() {
                 <button
                   type="button"
                   onClick={() => handleNavigate('marketplace')}
-                  className="hover:text-[#111C16] cursor-pointer"
+                  className="hover:text-[#111C16] dark:hover:text-[#EDF5EF] cursor-pointer"
                 >
                   {t.nav.marketplace}
                 </button>
                 <button
                   type="button"
                   onClick={() => handleNavigate('bookings')}
-                  className="hover:text-[#111C16] cursor-pointer"
+                  className="hover:text-[#111C16] dark:hover:text-[#EDF5EF] cursor-pointer"
                 >
                   {t.nav.bookings}
                 </button>
@@ -2458,7 +2597,7 @@ function AgriConnectApp() {
               <button
                 type="button"
                 onClick={() => handleNavigate('admin')}
-                className="hover:text-[#111C16] cursor-pointer"
+                className="hover:text-[#111C16] dark:hover:text-[#EDF5EF] cursor-pointer"
               >
                 {t.nav.adminConsole}
               </button>
@@ -2479,7 +2618,6 @@ function AgriConnectApp() {
         t={t}
         bookingCount={new Set([...farmerBookings, ...providerBookings].map((b) => b.id)).size}
         onClearBookings={handleClearBookings}
-        onLoadDemoData={handleLoadDemoData}
         onOpenAddressBook={() => openAddressBook('list')}
         onChangeLanguage={handleLanguageChange}
         onClose={() => setShowProfileModal(false)}

@@ -7,13 +7,153 @@ export interface LocationHub {
   lng: number;
 }
 
-export const LOCATION_HUBS: LocationHub[] = [
-  { name: 'Mandya Central', district: 'Mandya', lat: 12.5218, lng: 76.8951 },
-  { name: 'Mysuru Rural', district: 'Mysuru', lat: 12.2958, lng: 76.6394 },
-  { name: 'Hassan Belt', district: 'Hassan', lat: 13.0033, lng: 76.1004 },
-  { name: 'Tumakuru Plains', district: 'Tumakuru', lat: 13.3379, lng: 77.1173 },
-  { name: 'Davanagere Agro Hub', district: 'Davanagere', lat: 14.4644, lng: 75.9218 },
+export const KARNATAKA_DISTRICT_HUBS: LocationHub[] = [
+  { name: 'Bagalkote', district: 'Bagalkote', lat: 16.185, lng: 75.7 },
+  { name: 'Ballari', district: 'Ballari', lat: 15.1394, lng: 76.9214 },
+  { name: 'Belagavi', district: 'Belagavi', lat: 15.8497, lng: 74.4977 },
   { name: 'Bengaluru Rural', district: 'Bengaluru Rural', lat: 13.2847, lng: 77.5359 },
+  { name: 'Bengaluru Urban', district: 'Bengaluru Urban', lat: 12.9716, lng: 77.5946 },
+  { name: 'Bidar', district: 'Bidar', lat: 17.9104, lng: 77.5199 },
+  { name: 'Chamarajanagar', district: 'Chamarajanagar', lat: 11.9261, lng: 76.9437 },
+  { name: 'Chikkaballapura', district: 'Chikkaballapura', lat: 13.4355, lng: 77.7315 },
+  { name: 'Chikkamagaluru', district: 'Chikkamagaluru', lat: 13.3161, lng: 75.772 },
+  { name: 'Chitradurga', district: 'Chitradurga', lat: 14.2251, lng: 76.398 },
+  { name: 'Dakshina Kannada', district: 'Dakshina Kannada', lat: 12.8438, lng: 75.2479 },
+  { name: 'Davanagere', district: 'Davanagere', lat: 14.4644, lng: 75.9218 },
+  { name: 'Dharwad', district: 'Dharwad', lat: 15.4589, lng: 75.0078 },
+  { name: 'Gadag', district: 'Gadag', lat: 15.4315, lng: 75.6355 },
+  { name: 'Hassan', district: 'Hassan', lat: 13.0033, lng: 76.1004 },
+  { name: 'Haveri', district: 'Haveri', lat: 14.7951, lng: 75.4053 },
+  { name: 'Kalaburagi', district: 'Kalaburagi', lat: 17.3297, lng: 76.8343 },
+  { name: 'Kodagu', district: 'Kodagu', lat: 12.3375, lng: 75.8069 },
+  { name: 'Kolar', district: 'Kolar', lat: 13.1367, lng: 78.1292 },
+  { name: 'Koppal', district: 'Koppal', lat: 15.3505, lng: 76.1548 },
+  { name: 'Mandya', district: 'Mandya', lat: 12.5218, lng: 76.8951 },
+  { name: 'Mysuru', district: 'Mysuru', lat: 12.2958, lng: 76.6394 },
+  { name: 'Raichur', district: 'Raichur', lat: 16.212, lng: 77.3439 },
+  { name: 'Ramanagara', district: 'Ramanagara', lat: 12.7159, lng: 77.2814 },
+  { name: 'Shivamogga', district: 'Shivamogga', lat: 13.9299, lng: 75.5681 },
+  { name: 'Tumakuru', district: 'Tumakuru', lat: 13.3379, lng: 77.1173 },
+  { name: 'Udupi', district: 'Udupi', lat: 13.3409, lng: 74.7421 },
+  { name: 'Uttara Kannada', district: 'Uttara Kannada', lat: 14.7937, lng: 74.6869 },
+  { name: 'Vijayapura', district: 'Vijayapura', lat: 16.8302, lng: 75.71 },
+  { name: 'Vijayanagara', district: 'Vijayanagara', lat: 15.2689, lng: 76.3909 },
+  { name: 'Yadgir', district: 'Yadgir', lat: 16.7702, lng: 77.1376 },
+];
+
+export const KARNATAKA_DISTRICTS: string[] = KARNATAKA_DISTRICT_HUBS.map((d) => d.district);
+
+export const INDIA_STATES: string[] = [
+  'Karnataka',
+  'Andhra Pradesh',
+  'Telangana',
+  'Tamil Nadu',
+  'Maharashtra',
+  'Kerala',
+  'Goa',
+  'Other',
+];
+
+const KARNATAKA_DISTRICT_ALIASES: Record<string, string> = {
+  bagalkot: 'Bagalkote',
+  bagalkote: 'Bagalkote',
+  bellary: 'Ballari',
+  ballari: 'Ballari',
+  belgaum: 'Belagavi',
+  belagavi: 'Belagavi',
+  'bangalore rural': 'Bengaluru Rural',
+  'bengaluru rural': 'Bengaluru Rural',
+  'bangalore urban': 'Bengaluru Urban',
+  'bengaluru urban': 'Bengaluru Urban',
+  bengaluru: 'Bengaluru Urban',
+  bangalore: 'Bengaluru Urban',
+  bidar: 'Bidar',
+  chamrajnagar: 'Chamarajanagar',
+  chamarajanagara: 'Chamarajanagar',
+  chamarajanagar: 'Chamarajanagar',
+  chikballapur: 'Chikkaballapura',
+  chikkaballapur: 'Chikkaballapura',
+  chikkaballapura: 'Chikkaballapura',
+  chikmagalur: 'Chikkamagaluru',
+  chikkamagaluru: 'Chikkamagaluru',
+  chitradurga: 'Chitradurga',
+  'dakshina kannada': 'Dakshina Kannada',
+  'dakshin kannada': 'Dakshina Kannada',
+  mangaluru: 'Dakshina Kannada',
+  mangalore: 'Dakshina Kannada',
+  davangere: 'Davanagere',
+  davanagere: 'Davanagere',
+  dharwad: 'Dharwad',
+  hubballi: 'Dharwad',
+  gadag: 'Gadag',
+  hassan: 'Hassan',
+  haveri: 'Haveri',
+  gulbarga: 'Kalaburagi',
+  kalaburagi: 'Kalaburagi',
+  kodagu: 'Kodagu',
+  coorg: 'Kodagu',
+  madikeri: 'Kodagu',
+  kolar: 'Kolar',
+  koppal: 'Koppal',
+  mandya: 'Mandya',
+  mysore: 'Mysuru',
+  mysuru: 'Mysuru',
+  raichur: 'Raichur',
+  ramanagara: 'Ramanagara',
+  ramanagar: 'Ramanagara',
+  shimoga: 'Shivamogga',
+  shivamogga: 'Shivamogga',
+  tumkur: 'Tumakuru',
+  tumakuru: 'Tumakuru',
+  udupi: 'Udupi',
+  'uttara kannada': 'Uttara Kannada',
+  'uttar kannada': 'Uttara Kannada',
+  karwar: 'Uttara Kannada',
+  bijapur: 'Vijayapura',
+  vijayapura: 'Vijayapura',
+  vijayanagara: 'Vijayanagara',
+  hospet: 'Vijayanagara',
+  hosapete: 'Vijayanagara',
+  yadgir: 'Yadgir',
+  yadagiri: 'Yadgir',
+};
+
+export function isKarnatakaDistrict(value?: string | null): boolean {
+  if (!value) return false;
+  return KARNATAKA_DISTRICTS.includes(value.trim());
+}
+
+export function normalizeKarnatakaDistrict(raw?: string | null): string {
+  const cleaned = String(raw || '')
+    .replace(/\s+district$/i, '')
+    .trim();
+  if (!cleaned) return '';
+  const lower = cleaned.toLowerCase();
+  if (KARNATAKA_DISTRICT_ALIASES[lower]) {
+    return KARNATAKA_DISTRICT_ALIASES[lower];
+  }
+  const exact = KARNATAKA_DISTRICTS.find((d) => d.toLowerCase() === lower);
+  if (exact) return exact;
+  const partial = KARNATAKA_DISTRICTS.find(
+    (d) => lower.includes(d.toLowerCase()) || d.toLowerCase().includes(lower),
+  );
+  return partial || cleaned;
+}
+
+export function normalizeStateName(raw?: string | null): string {
+  const cleaned = String(raw || '').trim();
+  if (!cleaned) return 'Karnataka';
+  const match = INDIA_STATES.find((s) => s.toLowerCase() === cleaned.toLowerCase());
+  if (match) return match;
+  if (cleaned.toLowerCase().includes('karnataka')) return 'Karnataka';
+  return INDIA_STATES.includes(cleaned) ? cleaned : cleaned;
+}
+
+const PRIMARY_HUB_ORDER = ['Mandya', 'Mysuru', 'Hassan', 'Tumakuru', 'Davanagere', 'Bengaluru Rural'];
+
+export const LOCATION_HUBS: LocationHub[] = [
+  ...PRIMARY_HUB_ORDER.map((dist) => KARNATAKA_DISTRICT_HUBS.find((h) => h.district === dist)!),
+  ...KARNATAKA_DISTRICT_HUBS.filter((h) => !PRIMARY_HUB_ORDER.includes(h.district)),
 ];
 
 export const TRACTOR_CATEGORIES: { id: TractorCategory; label: string; suggestedHp: number }[] = [

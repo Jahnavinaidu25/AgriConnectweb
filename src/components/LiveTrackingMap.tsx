@@ -10,10 +10,11 @@ import {
   useMap,
   useMapsLibrary,
 } from '@vis.gl/react-google-maps';
-import { Clock, MapPin, Navigation, ShieldCheck, Tractor } from 'lucide-react';
+import { CheckCircle2, Clock, Loader2, MapPin, Move, Navigation, ShieldCheck, Tractor } from 'lucide-react';
 import { LocationHub } from '../data/catalog';
+import { EXTRA_TRANSLATIONS } from '../data/extraTranslations';
 import { TranslationBundle } from '../data/i18n';
-import { ServiceListing } from '../types/marketplace';
+import { PreferredLanguage, ServiceListing } from '../types/marketplace';
 
 const GOOGLE_MAPS_API_KEY = import.meta.env.VITE_GOOGLE_MAPS_API_KEY || '';
 const ATTRIBUTION_IDS = ['gmp_mcp_codeassist_v1_aistudio'];
@@ -213,9 +214,9 @@ function MapsStatusGuard({
 
   if (status === APILoadingStatus.FAILED || status === APILoadingStatus.AUTH_FAILURE) {
     return (
-      <div className="h-[320px] w-full rounded-xl border border-[#E2E8E4] bg-[#F7F9F7] flex flex-col items-center justify-center p-6 text-center">
-        <MapPin className="w-6 h-6 text-[#4A5951] mb-2" />
-        <p className="text-sm font-medium text-[#111C16]">{t.mapTracking.mapUnavailable}</p>
+      <div className="h-[320px] w-full rounded-xl border border-[#E2E8E4] dark:border-[#26362C] bg-[#F7F9F7] dark:bg-[#131D17] flex flex-col items-center justify-center p-6 text-center">
+        <MapPin className="w-6 h-6 text-[#4A5951] dark:text-[#9BB0A3] mb-2" />
+        <p className="text-sm font-medium text-[#111C16] dark:text-[#EDF5EF]">{t.mapTracking.mapUnavailable}</p>
       </div>
     );
   }
@@ -254,9 +255,9 @@ export function BookingLiveTrackerMap({
 
   if (!GOOGLE_MAPS_API_KEY) {
     return (
-      <div className="h-[260px] w-full rounded-xl border border-[#E2E8E4] bg-[#F7F9F7] flex flex-col items-center justify-center p-6 text-center">
-        <MapPin className="w-6 h-6 text-[#4A5951] mb-2" />
-        <p className="text-sm font-medium text-[#111C16]">{t.mapTracking.mapUnavailable}</p>
+      <div className="h-[260px] w-full rounded-xl border border-[#E2E8E4] dark:border-[#26362C] bg-[#F7F9F7] dark:bg-[#131D17] flex flex-col items-center justify-center p-6 text-center">
+        <MapPin className="w-6 h-6 text-[#4A5951] dark:text-[#9BB0A3] mb-2" />
+        <p className="text-sm font-medium text-[#111C16] dark:text-[#EDF5EF]">{t.mapTracking.mapUnavailable}</p>
       </div>
     );
   }
@@ -273,25 +274,25 @@ export function BookingLiveTrackerMap({
               sharingActive ? 'bg-emerald-600 animate-pulse' : 'bg-amber-500'
             }`}
           />
-          <span className="font-semibold text-[#111C16]">
+          <span className="font-semibold text-[#111C16] dark:text-[#EDF5EF]">
             {sharingActive ? t.mapTracking.providerSharingActive : t.mapTracking.providerSharingWaiting}
           </span>
         </div>
 
-        <div className="flex items-center gap-4 text-[#111C16] font-mono-num">
+        <div className="flex items-center gap-4 text-[#111C16] dark:text-[#EDF5EF] font-mono-num">
           {routeLoading ? (
-            <span className="text-[#4A5951]">{t.mapTracking.calculatingRoute}</span>
+            <span className="text-[#4A5951] dark:text-[#9BB0A3]">{t.mapTracking.calculatingRoute}</span>
           ) : routeSummary ? (
             <>
               <span className="inline-flex items-center gap-1">
-                <Navigation className="w-3.5 h-3.5 text-emerald-700" />
+                <Navigation className="w-3.5 h-3.5 text-emerald-700 dark:text-emerald-400" />
                 <span>
                   {t.mapTracking.routeDistance}:{' '}
                   <strong>{(routeSummary.distanceMeters / 1000).toFixed(1)} km</strong>
                 </span>
               </span>
               <span className="inline-flex items-center gap-1">
-                <Clock className="w-3.5 h-3.5 text-emerald-700" />
+                <Clock className="w-3.5 h-3.5 text-emerald-700 dark:text-emerald-400" />
                 <span>
                   {t.mapTracking.routeEta}:{' '}
                   <strong>{Math.max(1, Math.round(routeSummary.durationMillis / 60000))} min</strong>
@@ -307,7 +308,7 @@ export function BookingLiveTrackerMap({
         libraries={['marker', 'routes']}
       >
         <MapsStatusGuard t={t}>
-          <div className="h-[280px] w-full rounded-xl overflow-hidden border border-[#E2E8E4] bg-slate-100">
+          <div className="h-[280px] w-full rounded-xl overflow-hidden border border-[#E2E8E4] dark:border-[#26362C] bg-slate-100 dark:bg-[#131D17]">
             <GoogleMap
               mapId="DEMO_MAP_ID"
               defaultCenter={{ lat: centerLat, lng: centerLng }}
@@ -385,7 +386,7 @@ export function BookingLiveTrackerMap({
         </MapsStatusGuard>
       </APIProvider>
 
-      <div className="flex flex-wrap items-center gap-4 text-xs text-[#4A5951]">
+      <div className="flex flex-wrap items-center gap-4 text-xs text-[#4A5951] dark:text-[#9BB0A3]">
         <span className="inline-flex items-center gap-1.5">
           <span className="w-3 h-3 rounded-full bg-emerald-700 inline-block" />
           <span>{t.mapTracking.providerPinLabel}</span>
@@ -433,11 +434,11 @@ export function FarmLocationPreviewMap({
   if (!GOOGLE_MAPS_API_KEY) {
     return (
       <div
-        className={`${heightClass} w-full rounded-xl border border-[#E2E8E4] bg-[#F7F9F7] flex flex-col items-center justify-center p-4 text-center`}
+        className={`${heightClass} w-full rounded-xl border border-[#E2E8E4] dark:border-[#26362C] bg-[#F7F9F7] dark:bg-[#131D17] flex flex-col items-center justify-center p-4 text-center`}
       >
-        <MapPin className="w-5 h-5 text-emerald-700 mb-1" />
-        <p className="text-xs font-medium text-[#111C16]">{label}</p>
-        <p className="text-[11px] font-mono-num text-[#4A5951] mt-0.5">
+        <MapPin className="w-5 h-5 text-emerald-700 dark:text-emerald-400 mb-1" />
+        <p className="text-xs font-medium text-[#111C16] dark:text-[#EDF5EF]">{label}</p>
+        <p className="text-[11px] font-mono-num text-[#4A5951] dark:text-[#9BB0A3] mt-0.5">
           {lat.toFixed(5)}, {lng.toFixed(5)}
         </p>
       </div>
@@ -447,7 +448,7 @@ export function FarmLocationPreviewMap({
   return (
     <APIProvider apiKey={GOOGLE_MAPS_API_KEY} libraries={['marker']}>
       <MapsStatusGuard t={t}>
-        <div className={`${heightClass} w-full rounded-xl overflow-hidden border border-[#E2E8E4] bg-slate-100`}>
+        <div className={`${heightClass} w-full rounded-xl overflow-hidden border border-[#E2E8E4] dark:border-[#26362C] bg-slate-100 dark:bg-[#131D17]`}>
           <GoogleMap
             mapId="DEMO_MAP_ID"
             defaultCenter={{ lat, lng }}
@@ -483,6 +484,153 @@ export function FarmLocationPreviewMap({
   );
 }
 
+interface FarmLocationPickerMapProps {
+  t: TranslationBundle;
+  language: PreferredLanguage;
+  lat: number;
+  lng: number;
+  label?: string;
+  confirmed?: boolean;
+  resolvingAddress?: boolean;
+  onCoordsChange: (coords: { lat: number; lng: number }) => void;
+  onConfirmLocation?: () => void;
+  heightClass?: string;
+}
+
+export function FarmLocationPickerMap({
+  t,
+  language,
+  lat,
+  lng,
+  label,
+  confirmed = false,
+  resolvingAddress = false,
+  onCoordsChange,
+  onConfirmLocation,
+  heightClass = 'h-[240px]',
+}: FarmLocationPickerMapProps) {
+  const xt = EXTRA_TRANSLATIONS[language];
+  const [openInfo, setOpenInfo] = useState(false);
+
+  const handleMarkerDragEnd = (ev: unknown) => {
+    const e = ev as { latLng?: { lat: (() => number) | number; lng: (() => number) | number } | null };
+    const ll = e?.latLng;
+    if (!ll) return;
+    const nextLat = typeof ll.lat === 'function' ? ll.lat() : Number(ll.lat);
+    const nextLng = typeof ll.lng === 'function' ? ll.lng() : Number(ll.lng);
+    if (Number.isFinite(nextLat) && Number.isFinite(nextLng)) {
+      onCoordsChange({
+        lat: Number(nextLat.toFixed(6)),
+        lng: Number(nextLng.toFixed(6)),
+      });
+    }
+  };
+
+  return (
+    <div className="rounded-xl border border-emerald-700/30 dark:border-emerald-500/30 bg-white dark:bg-[#131D17] overflow-hidden">
+      <div className="px-3 py-2 bg-emerald-50/70 dark:bg-emerald-950/40 border-b border-[#E2E8E4] dark:border-[#26362C] flex flex-wrap items-center justify-between gap-2 text-xs">
+        <span className="inline-flex items-center gap-1.5 font-medium text-[#111C16] dark:text-[#EDF5EF]">
+          <Move className="w-3.5 h-3.5 text-emerald-700 dark:text-emerald-400 shrink-0" />
+          <span>{xt.adjustMarkerHint}</span>
+        </span>
+        {resolvingAddress && (
+          <span className="inline-flex items-center gap-1 text-[11px] font-medium text-emerald-800 dark:text-emerald-300">
+            <Loader2 className="w-3 h-3 animate-spin" />
+            <span>{xt.gpsDetectingAddress}</span>
+          </span>
+        )}
+      </div>
+
+      {!GOOGLE_MAPS_API_KEY ? (
+        <div
+          className={`${heightClass} w-full bg-[#F7F9F7] dark:bg-[#101914] flex flex-col items-center justify-center p-4 text-center space-y-2`}
+        >
+          <MapPin className="w-5 h-5 text-emerald-700 dark:text-emerald-400" />
+          <p className="text-xs font-semibold text-[#111C16] dark:text-[#EDF5EF]">
+            {label || t.mapTracking.farmerPinLabel}
+          </p>
+          <p className="text-xs font-mono-num text-[#4A5951] dark:text-[#9BB0A3]">
+            {lat.toFixed(6)}, {lng.toFixed(6)}
+          </p>
+          <p className="text-[11px] text-[#4A5951] dark:text-[#9BB0A3]">{t.mapTracking.mapUnavailable}</p>
+        </div>
+      ) : (
+        <APIProvider apiKey={GOOGLE_MAPS_API_KEY} libraries={['marker']}>
+          <MapsStatusGuard t={t}>
+            <div className={`${heightClass} w-full bg-slate-100 dark:bg-[#101914]`}>
+              <GoogleMap
+                mapId="DEMO_MAP_ID"
+                defaultCenter={{ lat, lng }}
+                defaultZoom={15}
+                gestureHandling="greedy"
+                streetViewControl={false}
+                mapTypeControl={false}
+                internalUsageAttributionIds={ATTRIBUTION_IDS}
+                onClick={(ev) => {
+                  const ll = ev.detail?.latLng;
+                  if (ll && Number.isFinite(ll.lat) && Number.isFinite(ll.lng)) {
+                    onCoordsChange({
+                      lat: Number(ll.lat.toFixed(6)),
+                      lng: Number(ll.lng.toFixed(6)),
+                    });
+                  }
+                }}
+                style={{ width: '100%', height: '100%' }}
+              >
+                <MapViewportSync lat={lat} lng={lng} />
+                <AdvancedMarker
+                  position={{ lat, lng }}
+                  draggable={true}
+                  onDragEnd={handleMarkerDragEnd}
+                  onClick={() => setOpenInfo(true)}
+                  title={label || t.mapTracking.farmerPinLabel}
+                >
+                  <Pin background="#047857" borderColor="#064e3b" glyphColor="#ffffff">
+                    <MapPin className="w-4 h-4" />
+                  </Pin>
+                </AdvancedMarker>
+                {openInfo && (
+                  <InfoWindow position={{ lat, lng }} onCloseClick={() => setOpenInfo(false)}>
+                    <div className="p-1 text-xs space-y-0.5 max-w-[210px]">
+                      <div className="font-bold text-[#111C16]">
+                        {label || t.mapTracking.farmerPinLabel}
+                      </div>
+                      <div className="font-mono-num text-[#4A5951]">
+                        {lat.toFixed(5)}, {lng.toFixed(5)}
+                      </div>
+                    </div>
+                  </InfoWindow>
+                )}
+              </GoogleMap>
+            </div>
+          </MapsStatusGuard>
+        </APIProvider>
+      )}
+
+      <div className="px-3 py-2.5 bg-[#F7F9F7] dark:bg-[#101914] border-t border-[#E2E8E4] dark:border-[#26362C] flex flex-wrap items-center justify-between gap-2">
+        <span className="text-[11px] font-mono-num text-[#4A5951] dark:text-[#9BB0A3]">
+          GPS: {lat.toFixed(5)}, {lng.toFixed(5)}
+        </span>
+
+        {onConfirmLocation && (
+          <button
+            type="button"
+            onClick={onConfirmLocation}
+            className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors cursor-pointer ${
+              confirmed
+                ? 'bg-emerald-100 dark:bg-emerald-900/50 text-emerald-900 dark:text-emerald-200 border border-emerald-700/30'
+                : 'bg-emerald-700 hover:bg-emerald-800 text-white'
+            }`}
+          >
+            <CheckCircle2 className="w-3.5 h-3.5" />
+            <span>{confirmed ? xt.locationConfirmedBadge : xt.confirmLocationBtn}</span>
+          </button>
+        )}
+      </div>
+    </div>
+  );
+}
+
 interface MarketplaceServicesMapProps {
   t: TranslationBundle;
   hub: LocationHub;
@@ -500,9 +648,9 @@ export function MarketplaceServicesMap({
 
   if (!GOOGLE_MAPS_API_KEY) {
     return (
-      <div className="h-[380px] w-full rounded-xl border border-[#E2E8E4] bg-white flex flex-col items-center justify-center p-6 text-center">
-        <MapPin className="w-6 h-6 text-[#4A5951] mb-2" />
-        <p className="text-sm font-medium text-[#111C16]">{t.mapTracking.mapUnavailable}</p>
+      <div className="h-[380px] w-full rounded-xl border border-[#E2E8E4] dark:border-[#26362C] bg-white dark:bg-[#131D17] flex flex-col items-center justify-center p-6 text-center">
+        <MapPin className="w-6 h-6 text-[#4A5951] dark:text-[#9BB0A3] mb-2" />
+        <p className="text-sm font-medium text-[#111C16] dark:text-[#EDF5EF]">{t.mapTracking.mapUnavailable}</p>
       </div>
     );
   }
@@ -510,13 +658,13 @@ export function MarketplaceServicesMap({
   const activeService = services.find((s) => s.id === activeId) ?? null;
 
   return (
-    <div className="bg-white border border-[#E2E8E4] rounded-xl p-4 space-y-3">
+    <div className="bg-white dark:bg-[#131D17] border border-[#E2E8E4] dark:border-[#26362C] rounded-xl p-4 space-y-3">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div>
-          <h3 className="text-sm font-semibold text-[#111C16]">{t.mapTracking.servicesMapTitle}</h3>
-          <p className="text-xs text-[#4A5951]">{t.mapTracking.servicesMapHint}</p>
+          <h3 className="text-sm font-semibold text-[#111C16] dark:text-[#EDF5EF]">{t.mapTracking.servicesMapTitle}</h3>
+          <p className="text-xs text-[#4A5951] dark:text-[#9BB0A3]">{t.mapTracking.servicesMapHint}</p>
         </div>
-        <span className="text-xs text-[#4A5951] font-mono-num">
+        <span className="text-xs text-[#4A5951] dark:text-[#9BB0A3] font-mono-num">
           {hub.name} ({hub.district})
         </span>
       </div>
@@ -526,7 +674,7 @@ export function MarketplaceServicesMap({
         libraries={['marker']}
       >
         <MapsStatusGuard t={t}>
-          <div className="h-[420px] w-full rounded-xl overflow-hidden border border-[#E2E8E4] bg-slate-100">
+          <div className="h-[420px] w-full rounded-xl overflow-hidden border border-[#E2E8E4] dark:border-[#26362C] bg-slate-100 dark:bg-[#101914]">
             <GoogleMap
               mapId="DEMO_MAP_ID"
               defaultCenter={{ lat: hub.lat, lng: hub.lng }}
