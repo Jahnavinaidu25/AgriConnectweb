@@ -17,6 +17,11 @@ import {
   sanitizeId,
   sanitizeServiceDetails,
 } from '../types/marketplace.ts';
+import {
+  type RoleAuthMode,
+  resolveListingPrice,
+  validateRoleAuthAttempt,
+} from '../utils/marketplaceRules.ts';
 import { getDb, resetPool } from './index.ts';
 import { bookings, notifications, services, users } from './schema.ts';
 
@@ -210,6 +215,18 @@ function mapRowToNotification(row: typeof notifications.$inferSelect): AppNotifi
   };
 }
 
+export async function getUserRecordByUid(uid: string) {
+  try {
+    const rows = await withDbRetry((database) =>
+      database.select().from(users).where(eq(users.uid, uid)).limit(1),
+    );
+    return rows[0] ?? null;
+  } catch (error) {
+    logDbError('Failed to fetch user record', error);
+    return null;
+  }
+}
+
 export async function upsertUserRecord(params: {
   uid: string;
   email?: string;
@@ -217,9 +234,83 @@ export async function upsertUserRecord(params: {
   providerPhone?: string;
   role?: string;
   displayName?: string;
+  mode?: RoleAuthMode;
 }) {
+  const requestedRole = params.role === 'provider' ? 'provider' : 'farmer';
+  const mode: RoleAuthMode = params.mode ?? 'sync';
+
   try {
-    const result = await withDbRetry((database) =>
+    const existing = await withDbRetry((database) =>
+      database.select().from(users).where(eq(users.uid, params.uid)).limit(1),
+    );
+    const existingRow = existing[0] ?? null;
+
+    if (!existingRow && params.phone && params.phone.replace(/\D/g, '').length >= 10) {
+      const cleanPhone = clampStr(params.phone, BLUEPRINT_LIMITS.PHONE_MAX);
+      const phoneMatches = await withDbRetry((database) =>
+        database.select().from(users).where(eq(users.phone, cleanPhone)).limit(2),
+      );
+      const oppositeMatch = phoneMatches.find(
+        (row) => row.uid !== params.uid && row.role !== requestedRole,
+      );
+      if (oppositeMatch) {
+        const oppLabel = oppositeMatch.role === 'provider' ? 'Service Provider' : 'Farmer';
+        throw new Error(
+          `Forbidden: This phone number is already registered as a ${oppLabel}. Please use the ${oppLabel} portal.`,
+        );
+      }
+    }
+
+    const authCheck = validateRoleAuthAttempt({
+      existingRole: existingRow
+        ? existingRow.role === 'provider'
+          ? 'provider'
+          : 'farmer'
+        : null,
+      requestedRole,
+      mode,
+    });
+
+    if (!authCheck.ok) {
+      if (authCheck.code === 'ACCOUNT_NOT_FOUND') {
+        throw new Error(`NotFound: ${authCheck.message}`);
+      }
+      if (authCheck.code === 'DUPLICATE_REGISTRATION') {
+        throw new Error(`Conflict: ${authCheck.message}`);
+      }
+      throw new Error(`Forbidden: ${authCheck.message}`);
+    }
+
+    if (mode === 'register_check') {
+      return existingRow;
+    }
+
+    if (existingRow) {
+      const [updated] = await withDbRetry((database) =>
+        database
+          .update(users)
+          .set({
+            ...(params.email !== undefined && params.email !== ''
+              ? { email: clampStr(params.email, BLUEPRINT_LIMITS.EMAIL_MAX) }
+              : {}),
+            ...(params.phone !== undefined && params.phone !== ''
+              ? { phone: clampStr(params.phone, BLUEPRINT_LIMITS.PHONE_MAX) }
+              : {}),
+            ...(params.providerPhone !== undefined && params.providerPhone !== ''
+              ? { providerPhone: clampStr(params.providerPhone, BLUEPRINT_LIMITS.PHONE_MAX) }
+              : {}),
+            ...(params.displayName !== undefined && params.displayName !== ''
+              ? { displayName: clampStr(params.displayName, BLUEPRINT_LIMITS.DISPLAY_NAME_MAX) }
+              : {}),
+            updatedAt: new Date(),
+          })
+          .where(eq(users.uid, params.uid))
+          .returning(),
+      );
+      return updated;
+    }
+
+    const [inserted] = await withDbRetry((database) =>
       database
         .insert(users)
         .values({
@@ -227,34 +318,21 @@ export async function upsertUserRecord(params: {
           email: clampStr(params.email ?? '', BLUEPRINT_LIMITS.EMAIL_MAX),
           phone: clampStr(params.phone ?? '', BLUEPRINT_LIMITS.PHONE_MAX),
           providerPhone: clampStr(params.providerPhone ?? '', BLUEPRINT_LIMITS.PHONE_MAX),
-          role: params.role === 'provider' ? 'provider' : 'farmer',
+          role: requestedRole,
           displayName: clampStr(params.displayName ?? '', BLUEPRINT_LIMITS.DISPLAY_NAME_MAX),
-        })
-        .onConflictDoUpdate({
-          target: users.uid,
-          set: {
-            ...(params.email !== undefined
-              ? { email: clampStr(params.email, BLUEPRINT_LIMITS.EMAIL_MAX) }
-              : {}),
-            ...(params.phone !== undefined
-              ? { phone: clampStr(params.phone, BLUEPRINT_LIMITS.PHONE_MAX) }
-              : {}),
-            ...(params.providerPhone !== undefined
-              ? { providerPhone: clampStr(params.providerPhone, BLUEPRINT_LIMITS.PHONE_MAX) }
-              : {}),
-            ...(params.role !== undefined
-              ? { role: params.role === 'provider' ? 'provider' : 'farmer' }
-              : {}),
-            ...(params.displayName !== undefined
-              ? { displayName: clampStr(params.displayName, BLUEPRINT_LIMITS.DISPLAY_NAME_MAX) }
-              : {}),
-            updatedAt: new Date(),
-          },
         })
         .returning(),
     );
-    return result[0];
+    return inserted;
   } catch (error) {
+    if (
+      error instanceof Error &&
+      (error.message.startsWith('Forbidden:') ||
+        error.message.startsWith('Conflict:') ||
+        error.message.startsWith('NotFound:'))
+    ) {
+      throw error;
+    }
     logDbError('Database user upsert failed', error);
     throw new Error('Database operation failed. Please try again later.', { cause: error });
   }
@@ -305,6 +383,11 @@ export async function upsertServiceInDb(
           .map((u) => u.slice(0, BLUEPRINT_LIMITS.PHOTO_ITEM_MAX))
       : [];
 
+    const actorUser = await getUserRecordByUid(actor.uid);
+    if (actorUser && actorUser.role !== 'provider' && !actor.isAdmin) {
+      throw new Error('Forbidden: Only Service Provider accounts can manage equipment or services.');
+    }
+
     const existing = await withDbRetry((database) =>
       database.select().from(services).where(eq(services.id, svcId)).limit(1),
     );
@@ -312,13 +395,25 @@ export async function upsertServiceInDb(
       throw new Error('Forbidden: You do not own this service listing.');
     }
 
+    const listingType: ListingType = input.listingType === 'tractor' ? 'tractor' : 'service';
+    const priceUnit: PriceUnit = (input.priceUnit as PriceUnit) || 'hour';
+    const resolvedPrice = resolveListingPrice({
+      listingType,
+      priceInput: input.price,
+      pricePerHour: input.pricePerHour,
+      pricePerAcre: input.pricePerAcre,
+      pricePerDay: input.pricePerDay,
+      priceUnit,
+      fallbackPrice: listingType === 'tractor' ? 0 : 500,
+    });
+
     const values = {
       id: svcId,
       providerId: existing[0]?.providerId ?? actor.uid,
       providerName: clampStr(input.providerName || 'Service Provider', BLUEPRINT_LIMITS.DISPLAY_NAME_MAX),
       providerPhone: clampStr(input.providerPhone || actor.phone || '', BLUEPRINT_LIMITS.PHONE_MAX),
       providerVerified: Boolean(input.providerVerified),
-      listingType: input.listingType === 'tractor' ? 'tractor' : 'service',
+      listingType,
       categoryId: sanitizeId(input.categoryId || 'tractor'),
       categoryName: clampStr(input.categoryName || 'Tractor', BLUEPRINT_LIMITS.CATEGORY_NAME_MAX),
       subcategory: clampStr(input.subcategory || '', BLUEPRINT_LIMITS.CATEGORY_NAME_MAX),
@@ -327,8 +422,8 @@ export async function upsertServiceInDb(
       horsepower: Math.max(0, Math.min(1000, Number(input.horsepower) || 0)),
       tractorCategory: clampStr(input.tractorCategory || '', BLUEPRINT_LIMITS.TRACTOR_CAT_MAX),
       description: clampStr(input.description || '', BLUEPRINT_LIMITS.SERVICE_DESC_MAX),
-      price: Math.max(1, Math.round(Number(input.price) || 500)),
-      priceUnit: clampStr(input.priceUnit || 'hour', 20),
+      price: resolvedPrice,
+      priceUnit: clampStr(priceUnit, 20),
       pricePerHour: Math.max(0, Math.round(Number(input.pricePerHour) || 0)),
       pricePerAcre: Math.max(0, Math.round(Number(input.pricePerAcre) || 0)),
       pricePerDay: Math.max(0, Math.round(Number(input.pricePerDay) || 0)),
@@ -377,6 +472,10 @@ export async function updateServiceFlagsInDb(
   patch: { isAvailable?: boolean; isDisabled?: boolean },
 ): Promise<ServiceListing | null> {
   try {
+    const actorUser = await getUserRecordByUid(actor.uid);
+    if (actorUser && actorUser.role !== 'provider' && !actor.isAdmin) {
+      throw new Error('Forbidden: Only Service Provider accounts can manage equipment or services.');
+    }
     const cleanId = sanitizeId(serviceId);
     const existing = await withDbRetry((database) =>
       database.select().from(services).where(eq(services.id, cleanId)).limit(1),
@@ -410,6 +509,10 @@ export async function updateServiceFlagsInDb(
 
 export async function deleteServiceInDb(actor: AuthActor, serviceId: string): Promise<boolean> {
   try {
+    const actorUser = await getUserRecordByUid(actor.uid);
+    if (actorUser && actorUser.role !== 'provider' && !actor.isAdmin) {
+      throw new Error('Forbidden: Only Service Provider accounts can delete equipment or services.');
+    }
     const cleanId = sanitizeId(serviceId);
     const existing = await withDbRetry((database) =>
       database.select().from(services).where(eq(services.id, cleanId)).limit(1),
@@ -553,6 +656,14 @@ export async function createBookingInDb(
     .join(' · ');
 
   try {
+    const actorUser = await getUserRecordByUid(actor.uid);
+    if (actorUser && actorUser.role !== 'farmer' && !actor.isAdmin) {
+      throw new Error('Forbidden: Only Farmer accounts can submit booking requests.');
+    }
+    if (routing.canonicalProviderId === actor.uid && !actor.isAdmin) {
+      throw new Error('Forbidden: You cannot book your own service listing.');
+    }
+
     return await withDbRetry((database) =>
       database.transaction(async (tx) => {
       let finalProviderPhone = resolvedProviderPhone;
@@ -670,6 +781,15 @@ export async function createBookingInDb(
       };
     }));
   } catch (error) {
+    if (
+      error instanceof Error &&
+      (error.message.startsWith('Forbidden:') ||
+        error.message.startsWith('NotFound:') ||
+        error.message.startsWith('Conflict:') ||
+        error.message.startsWith('BadRequest:'))
+    ) {
+      throw error;
+    }
     logDbError('Failed to create booking in database', error);
     throw new Error('Failed to create booking. Please try again later.', { cause: error });
   }

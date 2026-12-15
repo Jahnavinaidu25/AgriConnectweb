@@ -13,11 +13,10 @@ import {
   FARMER_LABEL_PRESETS,
   FarmAddressFields,
   PROVIDER_LABEL_PRESETS,
-  combineLandAreaNote,
-  splitLandAreaNote,
 } from './FarmAddressFields';
 import {
   LiveGpsErrorReason,
+  LocationSearchResult,
   detectLiveFarmGps,
   reverseGeocodeCoords,
 } from '../utils/geolocation';
@@ -26,13 +25,10 @@ export interface AddressDraftInput {
   id?: string;
   roleType: UserRole;
   label: string;
-  surveyOrHouseNo: string;
+  state: string;
   village: string;
-  taluk: string;
+  fullAddress: string;
   district: string;
-  pincode: string;
-  landmark: string;
-  landAreaNote: string;
   lat: number;
   lng: number;
   isDefault: boolean;
@@ -93,15 +89,10 @@ export function AddressBookModal({
   const [editingAddr, setEditingAddr] = useState<SavedAddress | null>(null);
 
   const [label, setLabel] = useState<string>(presets[0]);
-  const [surveyOrHouseNo, setSurveyOrHouseNo] = useState('');
-  const [village, setVillage] = useState('');
-  const [taluk, setTaluk] = useState('');
   const [stateName, setStateName] = useState('Karnataka');
   const [district, setDistrict] = useState(LOCATION_HUBS[0].district);
-  const [pincode, setPincode] = useState('');
-  const [landmark, setLandmark] = useState('');
-  const [landAcres, setLandAcres] = useState('');
-  const [landCropAccess, setLandCropAccess] = useState('');
+  const [village, setVillage] = useState('');
+  const [fullAddress, setFullAddress] = useState('');
   const [gpsCoords, setGpsCoords] = useState<{ lat: number; lng: number } | null>(null);
   const [gpsLoading, setGpsLoading] = useState(false);
   const [resolvingAddress, setResolvingAddress] = useState(false);
@@ -134,9 +125,10 @@ export function AddressBookModal({
       }
 
       if (resolved.village) setVillage(resolved.village);
-      if (resolved.taluk) setTaluk(resolved.taluk);
-      if (resolved.pincode) setPincode(resolved.pincode);
-      if (resolved.landmark) setLandmark(resolved.landmark);
+      const builtAddress =
+        resolved.formattedAddress ||
+        [resolved.village, resolved.landmark, resolved.district, nextState].filter(Boolean).join(', ');
+      if (builtAddress) setFullAddress(builtAddress);
 
       setGpsMsg(
         `${xt.gpsAttachedMsg}: ${coords.lat.toFixed(5)}, ${coords.lng.toFixed(5)}${
@@ -156,15 +148,10 @@ export function AddressBookModal({
   const openAddForm = () => {
     setEditingAddr(null);
     setLabel(presets[0]);
-    setSurveyOrHouseNo('');
-    setVillage('');
-    setTaluk('');
     setStateName('Karnataka');
     setDistrict(LOCATION_HUBS[0].district);
-    setPincode('');
-    setLandmark('');
-    setLandAcres('');
-    setLandCropAccess('');
+    setVillage('');
+    setFullAddress('');
     setGpsCoords(null);
     setGpsConfirmed(false);
     setGpsMsg(null);
@@ -175,20 +162,14 @@ export function AddressBookModal({
   };
 
   const openEditForm = (addr: SavedAddress) => {
-    const parsedLand = splitLandAreaNote(addr.landAreaNote);
     const normalized = normalizeKarnatakaDistrict(addr.district);
-    const isKar = isKarnatakaDistrict(normalized);
+    const isKar = addr.state ? addr.state === 'Karnataka' : isKarnatakaDistrict(normalized);
     setEditingAddr(addr);
     setLabel(addr.label);
-    setSurveyOrHouseNo(addr.surveyOrHouseNo);
+    setStateName(addr.state || (isKar ? 'Karnataka' : 'Other'));
+    setDistrict(isKar ? (isKarnatakaDistrict(normalized) ? normalized : LOCATION_HUBS[0].district) : addr.district);
     setVillage(addr.village);
-    setTaluk(addr.taluk);
-    setStateName(isKar ? 'Karnataka' : 'Other');
-    setDistrict(isKar ? normalized : addr.district);
-    setPincode(addr.pincode);
-    setLandmark(addr.landmark);
-    setLandAcres(parsedLand.acres);
-    setLandCropAccess(parsedLand.cropAccess);
+    setFullAddress(addr.fullAddress || formatSavedAddress(addr));
     setGpsCoords({ lat: addr.lat, lng: addr.lng });
     setGpsConfirmed(true);
     setGpsMsg(null);
@@ -223,6 +204,29 @@ export function AddressBookModal({
     await applyReverseGeocodedCoords(coords);
   };
 
+  const handleSelectMapPlace = (place: LocationSearchResult) => {
+    setGpsCoords({ lat: place.lat, lng: place.lng });
+    setGpsConfirmed(false);
+    setGpsError(null);
+    const nextState = place.state || 'Karnataka';
+    setStateName(nextState);
+    if (nextState === 'Karnataka' && place.district) {
+      const normalized = normalizeKarnatakaDistrict(place.district);
+      if (isKarnatakaDistrict(normalized)) {
+        setDistrict(normalized);
+      }
+    } else if (place.district) {
+      setDistrict(place.district);
+    }
+    if (place.village) {
+      setVillage(place.village);
+    } else if (place.label) {
+      setVillage(place.label.split(',')[0].trim());
+    }
+    setFullAddress(place.formattedAddress || place.label);
+    setGpsMsg(`${xt.gpsAttachedMsg}: ${place.lat.toFixed(5)}, ${place.lng.toFixed(5)} (${place.label})`);
+  };
+
   const handleConfirmMapLocation = () => {
     if (!gpsCoords) return;
     setGpsConfirmed(true);
@@ -242,6 +246,10 @@ export function AddressBookModal({
       setError('Please enter your village or town name.');
       return;
     }
+    if (fullAddress.trim().length < 2) {
+      setError('Please enter your full address.');
+      return;
+    }
     setSaving(true);
     setError(null);
     try {
@@ -253,14 +261,10 @@ export function AddressBookModal({
         id: editingAddr?.id,
         roleType,
         label: label.trim() || presets[0],
-        surveyOrHouseNo: surveyOrHouseNo.trim(),
+        state: stateName.trim() || 'Karnataka',
         village: village.trim(),
-        taluk: taluk.trim(),
+        fullAddress: fullAddress.trim(),
         district: district.trim() || matchedHub.district,
-        pincode: pincode.trim(),
-        landmark: landmark.trim(),
-        landAreaNote:
-          roleType === 'farmer' ? combineLandAreaNote(landAcres, landCropAccess) : '',
         lat: gpsCoords?.lat ?? matchedHub.lat,
         lng: gpsCoords?.lng ?? matchedHub.lng,
         isDefault,
@@ -304,9 +308,9 @@ export function AddressBookModal({
     <div
       role="dialog"
       aria-modal="true"
-      className="fixed inset-0 z-[70] bg-black/60 backdrop-blur-[2px] flex items-center justify-center p-4"
+      className="fixed inset-0 z-[70] bg-black/60 backdrop-blur-[2px] flex items-center justify-center p-3 sm:p-4"
     >
-      <div className="bg-white dark:bg-[#131D17] border border-[#E2E8E4] dark:border-[#26362C] rounded-xl max-w-xl w-full max-h-[90vh] overflow-y-auto p-6 space-y-5 shadow-xl">
+      <div className="bg-white dark:bg-[#131D17] border border-[#E2E8E4] dark:border-[#26362C] rounded-xl max-w-xl w-full max-h-[90vh] overflow-y-auto p-4 sm:p-6 space-y-5 shadow-xl">
         <div className="flex items-center justify-between pb-3 border-b border-[#E2E8E4] dark:border-[#26362C]">
           <div className="flex items-center gap-2.5">
             <span className="w-8 h-8 rounded-lg bg-emerald-50 dark:bg-emerald-950/60 border border-emerald-700/20 dark:border-emerald-600/30 text-emerald-700 dark:text-emerald-400 flex items-center justify-center shrink-0">
@@ -379,14 +383,6 @@ export function AddressBookModal({
                             <span className="text-sm font-bold text-[#111C16] dark:text-[#EDF5EF]">
                               {addr.label}
                             </span>
-                            {addr.surveyOrHouseNo && (
-                              <>
-                                <span aria-hidden="true" className="text-[#4A5951] dark:text-[#9BB0A3]">·</span>
-                                <span className="font-mono-num font-semibold text-[#111C16] dark:text-[#EDF5EF]">
-                                  {addr.surveyOrHouseNo}
-                                </span>
-                              </>
-                            )}
                             {isActive && (
                               <>
                                 <span aria-hidden="true" className="text-[#4A5951] dark:text-[#9BB0A3]">·</span>
@@ -400,11 +396,6 @@ export function AddressBookModal({
                           <p className="text-xs text-[#4A5951] dark:text-[#9BB0A3] mt-1 leading-relaxed">
                             {formatSavedAddress(addr)}
                           </p>
-                          {addr.landAreaNote && (
-                            <p className="text-[11px] font-medium text-emerald-800 dark:text-emerald-300 mt-1">
-                              {addr.landAreaNote}
-                            </p>
-                          )}
                         </button>
 
                         <div className="flex items-center gap-1.5 shrink-0">
@@ -453,24 +444,14 @@ export function AddressBookModal({
               t={t}
               label={label}
               onLabelChange={setLabel}
-              surveyOrHouseNo={surveyOrHouseNo}
-              onSurveyOrHouseNoChange={setSurveyOrHouseNo}
-              village={village}
-              onVillageChange={setVillage}
-              taluk={taluk}
-              onTalukChange={setTaluk}
               stateName={stateName}
               onStateNameChange={setStateName}
               district={district}
               onDistrictChange={setDistrict}
-              pincode={pincode}
-              onPincodeChange={setPincode}
-              landmark={landmark}
-              onLandmarkChange={setLandmark}
-              landAcres={landAcres}
-              onLandAcresChange={setLandAcres}
-              landCropAccess={landCropAccess}
-              onLandCropAccessChange={setLandCropAccess}
+              village={village}
+              onVillageChange={setVillage}
+              fullAddress={fullAddress}
+              onFullAddressChange={setFullAddress}
               gpsCoords={gpsCoords}
               gpsLoading={gpsLoading}
               gpsMsg={gpsMsg}
@@ -479,6 +460,7 @@ export function AddressBookModal({
               resolvingAddress={resolvingAddress}
               onAttachGps={handleAttachGps}
               onMapCoordsChange={handleMapCoordsChange}
+              onSelectMapPlace={handleSelectMapPlace}
               onConfirmMapLocation={handleConfirmMapLocation}
             />
 

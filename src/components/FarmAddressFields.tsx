@@ -12,37 +12,14 @@ import {
   BLUEPRINT_LIMITS,
   PreferredLanguage,
   UserRole,
-  clampStr,
   formatSavedAddress,
 } from '../types/marketplace';
+import { LocationSearchResult } from '../utils/geolocation';
 import { FarmLocationPickerMap } from './LiveTrackingMap';
 import { VoiceMicButton } from './VoiceInputControl';
 
 export const FARMER_LABEL_PRESETS = ['Home Farm', 'Main Field', 'Leased Plot'] as const;
 export const PROVIDER_LABEL_PRESETS = ['Main Depot', 'Tractor Yard', 'Garage'] as const;
-
-const LAND_ACRE_QUICK_OPTIONS = ['1 Acre', '2 Acres', '5 Acres', '10 Acres'] as const;
-
-export function splitLandAreaNote(note?: string): { acres: string; cropAccess: string } {
-  const raw = (note ?? '').trim();
-  if (!raw) return { acres: '', cropAccess: '' };
-  const sepIdx = raw.indexOf('·');
-  if (sepIdx !== -1) {
-    return {
-      acres: raw.slice(0, sepIdx).trim(),
-      cropAccess: raw.slice(sepIdx + 1).trim(),
-    };
-  }
-  if (/acre|guntha|bigha|hectare/i.test(raw)) {
-    return { acres: raw, cropAccess: '' };
-  }
-  return { acres: '', cropAccess: raw };
-}
-
-export function combineLandAreaNote(acres: string, cropAccess: string): string {
-  const parts = [acres.trim(), cropAccess.trim()].filter(Boolean);
-  return clampStr(parts.join(' · '), BLUEPRINT_LIMITS.ADDR_LAND_NOTE_MAX);
-}
 
 interface FarmAddressFieldsProps {
   roleType: UserRole;
@@ -50,24 +27,14 @@ interface FarmAddressFieldsProps {
   t?: TranslationBundle;
   label: string;
   onLabelChange: (val: string) => void;
-  surveyOrHouseNo: string;
-  onSurveyOrHouseNoChange: (val: string) => void;
-  village: string;
-  onVillageChange: (val: string) => void;
-  taluk: string;
-  onTalukChange: (val: string) => void;
-  stateName?: string;
-  onStateNameChange?: (val: string) => void;
+  stateName: string;
+  onStateNameChange: (val: string) => void;
   district: string;
   onDistrictChange: (val: string) => void;
-  pincode: string;
-  onPincodeChange: (val: string) => void;
-  landmark: string;
-  onLandmarkChange: (val: string) => void;
-  landAcres: string;
-  onLandAcresChange: (val: string) => void;
-  landCropAccess: string;
-  onLandCropAccessChange: (val: string) => void;
+  village: string;
+  onVillageChange: (val: string) => void;
+  fullAddress: string;
+  onFullAddressChange: (val: string) => void;
   gpsCoords: { lat: number; lng: number } | null;
   gpsLoading: boolean;
   gpsMsg: string | null;
@@ -76,6 +43,7 @@ interface FarmAddressFieldsProps {
   resolvingAddress?: boolean;
   onAttachGps: () => void;
   onMapCoordsChange?: (coords: { lat: number; lng: number }) => void;
+  onSelectMapPlace?: (place: LocationSearchResult) => void;
   onConfirmMapLocation?: () => void;
   compact?: boolean;
 }
@@ -86,24 +54,14 @@ export function FarmAddressFields({
   t,
   label,
   onLabelChange,
-  surveyOrHouseNo,
-  onSurveyOrHouseNoChange,
-  village,
-  onVillageChange,
-  taluk,
-  onTalukChange,
   stateName,
   onStateNameChange,
   district,
   onDistrictChange,
-  pincode,
-  onPincodeChange,
-  landmark,
-  onLandmarkChange,
-  landAcres,
-  onLandAcresChange,
-  landCropAccess,
-  onLandCropAccessChange,
+  village,
+  onVillageChange,
+  fullAddress,
+  onFullAddressChange,
   gpsCoords,
   gpsLoading,
   gpsMsg,
@@ -112,6 +70,7 @@ export function FarmAddressFields({
   resolvingAddress = false,
   onAttachGps,
   onMapCoordsChange,
+  onSelectMapPlace,
   onConfirmMapLocation,
   compact = false,
 }: FarmAddressFieldsProps) {
@@ -120,21 +79,14 @@ export function FarmAddressFields({
     roleType === 'provider' ? PROVIDER_LABEL_PRESETS : FARMER_LABEL_PRESETS;
   const isPresetSelected = presets.includes(label);
   const [customMode, setCustomMode] = useState(!isPresetSelected);
-  const [internalState, setInternalState] = useState<string>(() =>
-    !district || isKarnatakaDistrict(district) ? 'Karnataka' : 'Other',
-  );
   const [showMapPicker, setShowMapPicker] = useState(false);
   const labelInputRef = useRef<HTMLInputElement | null>(null);
 
-  const effectiveState = stateName ?? internalState;
+  const effectiveState = stateName || 'Karnataka';
   const isKarnataka = effectiveState === 'Karnataka';
 
   const handleStateSelect = (nextState: string) => {
-    if (onStateNameChange) {
-      onStateNameChange(nextState);
-    } else {
-      setInternalState(nextState);
-    }
+    onStateNameChange(nextState);
     if (nextState === 'Karnataka' && !isKarnatakaDistrict(district)) {
       onDistrictChange('Mandya');
     } else if (nextState !== 'Karnataka' && isKarnatakaDistrict(district)) {
@@ -148,16 +100,11 @@ export function FarmAddressFields({
 
   const previewAddress = formatSavedAddress({
     label: label.trim() || presets[0],
-    surveyOrHouseNo,
+    state: effectiveState,
     village,
-    taluk,
+    fullAddress,
     district: district || selectedHub.district,
-    pincode,
-    landmark,
   });
-
-  const previewLandNote =
-    roleType === 'farmer' ? combineLandAreaNote(landAcres, landCropAccess) : '';
 
   const inputPad = compact ? 'px-3 py-2 text-xs' : 'px-3 py-2.5 text-sm';
   const inputThemeClass =
@@ -241,7 +188,7 @@ export function FarmAddressFields({
         </div>
       )}
 
-      {/* Interactive Movable-Marker Map Picker */}
+      {/* Searchable Interactive Map Picker */}
       {shouldRenderMap && onMapCoordsChange && t && (
         <FarmLocationPickerMap
           t={t}
@@ -252,97 +199,16 @@ export function FarmAddressFields({
           confirmed={gpsConfirmed}
           resolvingAddress={resolvingAddress}
           onCoordsChange={onMapCoordsChange}
+          onSelectPlace={onSelectMapPlace}
           onConfirmLocation={onConfirmMapLocation}
         />
       )}
 
-      {/* Section 1: Survey Number & Land Details */}
+      {/* Section 1: State & District */}
       <div className="space-y-3 pt-1">
         <div className="text-xs font-bold text-[#111C16] dark:text-[#EDF5EF]">
-          {roleType === 'farmer' ? xt.landDetailsSectionTitle : xt.surveyNoLabel}
+          {xt.landDetailsSectionTitle}
         </div>
-
-        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-          <div className={roleType === 'provider' ? 'sm:col-span-2' : ''}>
-            <label className="block text-xs font-medium text-[#111C16] dark:text-[#EDF5EF] mb-1">
-              {xt.surveyNoLabel}
-            </label>
-            <input
-              type="text"
-              maxLength={BLUEPRINT_LIMITS.ADDR_SURVEY_MAX}
-              value={surveyOrHouseNo}
-              onChange={(e) => onSurveyOrHouseNoChange(e.target.value)}
-              placeholder={
-                roleType === 'farmer'
-                  ? 'e.g., Survey No. 42/2, Hissa B'
-                  : 'e.g., Plot 8 / Agro Depot No. 4'
-              }
-              className={`${inputThemeClass} ${inputPad}`}
-            />
-          </div>
-
-          {roleType === 'farmer' && (
-            <div>
-              <label className="block text-xs font-medium text-[#111C16] dark:text-[#EDF5EF] mb-1">
-                {xt.landAcresLabel}
-              </label>
-              <input
-                type="text"
-                maxLength={40}
-                value={landAcres}
-                onChange={(e) => onLandAcresChange(e.target.value)}
-                placeholder="e.g., 4.5 Acres"
-                className={`${inputThemeClass} font-mono-num ${inputPad}`}
-              />
-              <div className="flex flex-wrap gap-1.5 mt-1.5">
-                {LAND_ACRE_QUICK_OPTIONS.map((opt) => (
-                  <button
-                    key={opt}
-                    type="button"
-                    onClick={() => onLandAcresChange(opt)}
-                    className={`px-2 py-1 text-[11px] font-medium rounded-md border transition-colors cursor-pointer whitespace-nowrap ${
-                      landAcres.trim().toLowerCase() === opt.toLowerCase()
-                        ? 'bg-emerald-700 text-white border-emerald-700'
-                        : 'bg-[#F7F9F7] dark:bg-[#101914] text-[#4A5951] dark:text-[#9BB0A3] border-[#E2E8E4] dark:border-[#26362C] hover:text-[#111C16] dark:hover:text-[#EDF5EF]'
-                    }`}
-                  >
-                    {opt}
-                  </button>
-                ))}
-              </div>
-            </div>
-          )}
-
-          {roleType === 'farmer' && (
-            <div className="sm:col-span-2">
-              <div className="flex flex-wrap items-center justify-between gap-2 mb-1">
-                <label className="block text-xs font-medium text-[#111C16] dark:text-[#EDF5EF]">
-                  {xt.cropAccessLabel}
-                </label>
-                <VoiceMicButton
-                  compact
-                  language={language}
-                  currentValue={landCropAccess}
-                  onTextChange={onLandCropAccessChange}
-                  maxLength={75}
-                />
-              </div>
-              <input
-                type="text"
-                maxLength={75}
-                value={landCropAccess}
-                onChange={(e) => onLandCropAccessChange(e.target.value)}
-                placeholder="e.g., Paddy / Sugarcane · Borewell · Mud road access for tractor"
-                className={`${inputThemeClass} ${inputPad}`}
-              />
-            </div>
-          )}
-        </div>
-      </div>
-
-      {/* Section 2: State, Karnataka 31 Districts, Village, Taluk, Pincode & Landmark */}
-      <div className="space-y-3 pt-4 border-t border-[#E2E8E4] dark:border-[#26362C]">
-        <div className="text-xs font-bold text-[#111C16] dark:text-[#EDF5EF]">{xt.villageSectionTitle}</div>
 
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
           <div>
@@ -400,7 +266,16 @@ export function FarmAddressFields({
               />
             )}
           </div>
+        </div>
+      </div>
 
+      {/* Section 2: Village / Town & Full Address */}
+      <div className="space-y-3 pt-4 border-t border-[#E2E8E4] dark:border-[#26362C]">
+        <div className="text-xs font-bold text-[#111C16] dark:text-[#EDF5EF]">
+          {xt.villageSectionTitle}
+        </div>
+
+        <div className="space-y-3">
           <div>
             <label className="block text-xs font-medium text-[#111C16] dark:text-[#EDF5EF] mb-1">
               {xt.villageLabel} *
@@ -418,55 +293,27 @@ export function FarmAddressFields({
           </div>
 
           <div>
-            <label className="block text-xs font-medium text-[#111C16] dark:text-[#EDF5EF] mb-1">
-              {xt.talukLabel}
-            </label>
-            <input
-              type="text"
-              maxLength={BLUEPRINT_LIMITS.ADDR_TALUK_MAX}
-              value={taluk}
-              onChange={(e) => onTalukChange(e.target.value)}
-              placeholder="e.g., Pandavapura Taluk"
-              className={`${inputThemeClass} ${inputPad}`}
-            />
-          </div>
-
-          <div>
-            <label className="block text-xs font-medium text-[#111C16] dark:text-[#EDF5EF] mb-1">
-              {xt.pincodeLabel}
-            </label>
-            <input
-              type="text"
-              inputMode="numeric"
-              pattern="[0-9]*"
-              maxLength={6}
-              value={pincode}
-              onChange={(e) => onPincodeChange(e.target.value.replace(/[^0-9]/g, '').slice(0, 6))}
-              placeholder="e.g., 571401"
-              className={`${inputThemeClass} font-mono-num ${inputPad}`}
-            />
-          </div>
-
-          <div className="sm:col-span-2">
             <div className="flex flex-wrap items-center justify-between gap-2 mb-1">
               <label className="block text-xs font-medium text-[#111C16] dark:text-[#EDF5EF]">
-                {xt.landmarkLabel}
+                {xt.fullAddressLabel} *
               </label>
               <VoiceMicButton
                 compact
                 language={language}
-                currentValue={landmark}
-                onTextChange={onLandmarkChange}
-                maxLength={BLUEPRINT_LIMITS.ADDR_LANDMARK_MAX}
+                currentValue={fullAddress}
+                onTextChange={onFullAddressChange}
+                maxLength={BLUEPRINT_LIMITS.ADDRESS_MAX}
               />
             </div>
-            <input
-              type="text"
-              maxLength={BLUEPRINT_LIMITS.ADDR_LANDMARK_MAX}
-              value={landmark}
-              onChange={(e) => onLandmarkChange(e.target.value)}
-              placeholder="e.g., Near Hanuman Temple / Dairy Road / Main Gate"
-              className={`${inputThemeClass} ${inputPad}`}
+            <textarea
+              rows={2}
+              required
+              minLength={2}
+              maxLength={BLUEPRINT_LIMITS.ADDRESS_MAX}
+              value={fullAddress}
+              onChange={(e) => onFullAddressChange(e.target.value)}
+              placeholder={xt.fullAddressPlaceholder}
+              className={`${inputThemeClass} ${inputPad} resize-none`}
             />
           </div>
         </div>
@@ -541,7 +388,7 @@ export function FarmAddressFields({
       </div>
 
       {/* Live Dispatch Address Preview */}
-      {village.trim().length > 0 && (
+      {(village.trim().length > 0 || fullAddress.trim().length > 0) && (
         <div className="p-3 bg-[#F7F9F7] dark:bg-[#101914] border border-[#E2E8E4] dark:border-[#26362C] rounded-xl space-y-1">
           <div className="text-[11px] font-semibold text-[#4A5951] dark:text-[#9BB0A3]">
             {xt.addressPreviewLabel}
@@ -549,11 +396,6 @@ export function FarmAddressFields({
           <p className="text-xs font-medium text-[#111C16] dark:text-[#EDF5EF] leading-relaxed">
             {previewAddress}
           </p>
-          {previewLandNote && (
-            <p className="text-[11px] font-medium text-emerald-800 dark:text-emerald-300">
-              {previewLandNote}
-            </p>
-          )}
         </div>
       )}
     </div>

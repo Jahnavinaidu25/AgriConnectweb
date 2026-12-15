@@ -70,13 +70,15 @@ export interface SavedAddress {
   uid: string;
   roleType: UserRole;
   label: string;
-  surveyOrHouseNo: string;
+  state?: string;
   village: string;
-  taluk: string;
+  fullAddress?: string;
   district: string;
-  pincode: string;
-  landmark: string;
-  landAreaNote: string;
+  surveyOrHouseNo?: string;
+  taluk?: string;
+  pincode?: string;
+  landmark?: string;
+  landAreaNote?: string;
   lat: number;
   lng: number;
   isDefault: boolean;
@@ -410,25 +412,45 @@ export function clampStr(raw: string, max: number): string {
 
 export function formatSavedAddress(addr: Pick<
   SavedAddress,
-  'label' | 'surveyOrHouseNo' | 'village' | 'taluk' | 'district' | 'pincode' | 'landmark'
+  'label' | 'state' | 'village' | 'fullAddress' | 'district' | 'surveyOrHouseNo' | 'taluk' | 'pincode' | 'landmark'
 >): string {
-  const mainParts = [
-    addr.label?.trim(),
-    addr.surveyOrHouseNo?.trim(),
-    addr.village?.trim(),
-    addr.taluk?.trim(),
-    [addr.district?.trim(), addr.pincode?.trim()].filter(Boolean).join(' '),
-  ].filter(Boolean);
-  const base = mainParts.join(', ');
-  const lm = addr.landmark?.trim() ? ` (${addr.landmark.trim()})` : '';
-  return `${base}${lm}`.slice(0, 200);
+  const fullText = addr.fullAddress?.trim();
+  const mainParts = fullText
+    ? [
+        addr.label?.trim(),
+        addr.village?.trim(),
+        fullText,
+        addr.district?.trim(),
+        addr.state?.trim(),
+      ].filter(Boolean)
+    : [
+        addr.label?.trim(),
+        addr.village?.trim(),
+        addr.taluk?.trim(),
+        [addr.district?.trim(), addr.pincode?.trim()].filter(Boolean).join(' '),
+        addr.state?.trim(),
+      ].filter(Boolean);
+
+  const deduped: string[] = [];
+  const seen = new Set<string>();
+  for (const part of mainParts) {
+    if (!part) continue;
+    const key = part.toLowerCase();
+    if (!seen.has(key)) {
+      seen.add(key);
+      deduped.push(part);
+    }
+  }
+  const base = deduped.join(', ');
+  const lm = !fullText && addr.landmark?.trim() ? ` (${addr.landmark.trim()})` : '';
+  return `${base}${lm}`.slice(0, 240);
 }
 
 export function formatShortAddress(addr: Pick<
   SavedAddress,
-  'label' | 'village' | 'district' | 'pincode'
+  'label' | 'village' | 'district' | 'state' | 'pincode'
 >): string {
-  const tail = [addr.village?.trim(), addr.district?.trim(), addr.pincode?.trim()]
+  const tail = [addr.village?.trim(), addr.district?.trim(), addr.state?.trim()]
     .filter(Boolean)
     .join(', ');
   return addr.label?.trim() ? `${addr.label.trim()} · ${tail}` : tail;
@@ -436,12 +458,6 @@ export function formatShortAddress(addr: Pick<
 
 export function getAllowedRolesForProfile(profile: UserProfile | null): UserRole[] {
   if (!profile) return [];
-  if (Array.isArray(profile.allowedRoles) && profile.allowedRoles.length > 0) {
-    const clean = profile.allowedRoles.filter(
-      (r): r is UserRole => r === 'farmer' || r === 'provider',
-    );
-    if (clean.length > 0) return Array.from(new Set(clean));
-  }
   return [profile.role];
 }
 

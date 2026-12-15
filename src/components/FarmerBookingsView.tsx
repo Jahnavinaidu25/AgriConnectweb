@@ -447,10 +447,10 @@ export function FarmerBookingsView({
                   <div className="flex flex-wrap items-center justify-between lg:justify-end gap-4 pt-4 lg:pt-0 border-t lg:border-t-0 border-[#E2E8E4] dark:border-[#26362C]">
                     <div className="text-left lg:text-right">
                       <div className="font-mono-num text-lg font-bold text-[#111C16] dark:text-[#EDF5EF]">
-                        ₹{b.totalAmount.toLocaleString('en-IN')}
+                        {b.totalAmount > 0 ? `₹${b.totalAmount.toLocaleString('en-IN')}` : xt.priceOnRequestLabel}
                       </div>
                       <div className="text-xs text-[#4A5951] dark:text-[#9BB0A3] tabular-nums">
-                        {b.quantity} {unitLabel} × ₹{b.unitPrice.toLocaleString('en-IN')} ·{' '}
+                        {b.unitPrice > 0 ? `${b.quantity} ${unitLabel} × ₹${b.unitPrice.toLocaleString('en-IN')} · ` : `${b.quantity} ${unitLabel} · `}
                         {b.paymentStatus === 'paid_test'
                           ? t.bookingsView.paidOnlineLabel
                           : b.paymentStatus === 'refunded'

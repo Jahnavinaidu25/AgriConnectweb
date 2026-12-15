@@ -19,14 +19,14 @@ export function AgriConnectLogo({
   const leafId = `agri-leaf-${uid}`;
   const clipId = `agri-clip-${uid}`;
 
-  const iconDimension = size === 'sm' ? 'w-7 h-7' : 'w-9 h-9';
+  const iconDimension = size === 'sm' ? 'w-7 h-7' : 'w-8 h-8 sm:w-9 sm:h-9';
   const textClass =
     size === 'sm'
-      ? 'text-base font-bold tracking-tight text-[#111C16] dark:text-[#EDF5EF] font-display whitespace-nowrap'
-      : 'text-xl font-bold tracking-tight text-[#111C16] dark:text-[#EDF5EF] font-display whitespace-nowrap';
+      ? 'text-sm sm:text-base font-bold tracking-tight text-[#111C16] dark:text-[#EDF5EF] font-display whitespace-nowrap'
+      : 'text-base sm:text-xl font-bold tracking-tight text-[#111C16] dark:text-[#EDF5EF] font-display whitespace-nowrap';
 
   return (
-    <span className={`inline-flex items-center gap-2.5 shrink-0 ${className}`}>
+    <span className={`inline-flex items-center gap-2 sm:gap-2.5 min-w-0 ${className}`}>
       <svg
         viewBox="0 0 40 40"
         fill="none"

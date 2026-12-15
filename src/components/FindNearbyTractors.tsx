@@ -158,7 +158,7 @@ export function FindNearbyTractors({
     setGpsCoords(result.coords);
     try {
       const geo = await reverseGeocodeCoords(result.coords.lat, result.coords.lng);
-      const placeParts = [geo?.village, geo?.taluk, geo?.district, geo?.state].filter(Boolean);
+      const placeParts = [geo?.village, geo?.district, geo?.state].filter(Boolean);
       const label = placeParts.length > 0 ? placeParts.join(', ') : geo?.formattedAddress || '';
       if (label) {
         setGpsPlaceLabel(label);
@@ -459,8 +459,16 @@ export function FindNearbyTractors({
 
                 <div className="px-4 py-3 bg-white dark:bg-[#131D17] border-t border-[#E2E8E4] dark:border-[#26362C] flex items-center justify-between gap-2">
                   <div className="font-mono-num text-base font-bold text-[#111C16] dark:text-[#EDF5EF]">
-                    ₹{svc.price.toLocaleString('en-IN')}
-                    <span className="text-xs font-normal text-[#4A5951] dark:text-[#9BB0A3]"> / {unitLabel}</span>
+                    {svc.price > 0 ? (
+                      <>
+                        ₹{svc.price.toLocaleString('en-IN')}
+                        <span className="text-xs font-normal text-[#4A5951] dark:text-[#9BB0A3]"> / {unitLabel}</span>
+                      </>
+                    ) : (
+                      <span className="text-xs font-semibold text-emerald-800 dark:text-emerald-300">
+                        {xt.priceOnRequestLabel}
+                      </span>
+                    )}
                   </div>
 
                   <div className="flex items-center gap-2 shrink-0">

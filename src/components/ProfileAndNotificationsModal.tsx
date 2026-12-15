@@ -229,9 +229,9 @@ export function ProfileModal({
     <div
       role="dialog"
       aria-modal="true"
-      className="fixed inset-0 z-[60] bg-black/55 backdrop-blur-[1px] flex items-center justify-center p-4"
+      className="fixed inset-0 z-[60] bg-black/55 backdrop-blur-[1px] flex items-center justify-center p-3 sm:p-4"
     >
-      <div className="bg-white dark:bg-[#131D17] border border-[#E2E8E4] dark:border-[#26362C] rounded-xl max-w-lg w-full max-h-[90vh] overflow-y-auto p-6">
+      <div className="bg-white dark:bg-[#131D17] border border-[#E2E8E4] dark:border-[#26362C] rounded-xl max-w-lg w-full max-h-[90vh] overflow-y-auto p-4 sm:p-6">
         <div className="flex items-center justify-between pb-4 border-b border-[#E2E8E4] dark:border-[#26362C]">
           <div>
             <h2 className="text-lg font-bold text-[#111C16] dark:text-[#EDF5EF]">
@@ -622,7 +622,7 @@ export function ProfileModal({
 
             <div>
               <label className="block text-xs font-medium text-[#111C16] dark:text-[#EDF5EF] mb-1">
-                {t.profileModal.villageAddress}
+                {xt.fullAddressLabel}
               </label>
               <input
                 type="text"
@@ -630,7 +630,7 @@ export function ProfileModal({
                 maxLength={240}
                 value={address}
                 onChange={(e) => setAddress(e.target.value)}
-                placeholder={t.profileModal.addressPlaceholder}
+                placeholder={xt.fullAddressPlaceholder}
                 className={inputClass}
               />
             </div>

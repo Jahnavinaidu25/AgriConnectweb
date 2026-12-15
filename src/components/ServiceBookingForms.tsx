@@ -26,6 +26,7 @@ import {
   ServiceListing,
   formatSavedAddress,
 } from '../types/marketplace';
+import { LocationSearchResult } from '../utils/geolocation';
 import { FarmLocationPickerMap } from './LiveTrackingMap';
 import { VoiceMicButton } from './VoiceInputControl';
 
@@ -828,6 +829,7 @@ interface LocationPermissionSectionProps {
   onToggleLocationPermission: (granted: boolean) => void;
   onCaptureGps: () => void;
   onMapCoordsChange?: (coords: { lat: number; lng: number }) => void;
+  onSelectMapPlace?: (place: LocationSearchResult) => void;
   onConfirmMapLocation?: () => void;
 }
 
@@ -855,6 +857,7 @@ export function LocationPermissionSection({
   onToggleLocationPermission,
   onCaptureGps,
   onMapCoordsChange,
+  onSelectMapPlace,
   onConfirmMapLocation,
 }: LocationPermissionSectionProps) {
   const xt = EXTRA_TRANSLATIONS[language];
@@ -916,11 +919,6 @@ export function LocationPermissionSection({
                 <p className="text-[11px] text-[#4A5951] dark:text-[#9BB0A3] mt-0.5 line-clamp-2">
                   {formatSavedAddress(addr)}
                 </p>
-                {addr.landAreaNote && (
-                  <p className="text-[10px] font-medium text-emerald-800 dark:text-emerald-300 mt-0.5">
-                    {addr.landAreaNote}
-                  </p>
-                )}
               </button>
             );
           })}
@@ -986,7 +984,7 @@ export function LocationPermissionSection({
           <span className="text-[11px] text-[#4A5951] dark:text-[#9BB0A3] flex items-center gap-1">
             <MapPin className="w-3 h-3 text-emerald-700 dark:text-emerald-400" />
             <span>
-              {xt.villageLabel} / {xt.surveyNoLabel}
+              {xt.villageLabel} / {xt.fullAddressLabel}
             </span>
           </span>
           <VoiceMicButton
@@ -1004,7 +1002,7 @@ export function LocationPermissionSection({
           maxLength={200}
           value={serviceLocation}
           onChange={(e) => onChangeServiceLocation(e.target.value)}
-          placeholder="Survey no., village, taluk, or landmark"
+          placeholder={xt.fullAddressPlaceholder}
           className="w-full px-3 py-2.5 bg-white dark:bg-[#131D17] border border-[#E2E8E4] dark:border-[#26362C] rounded-lg text-sm text-[#111C16] dark:text-[#EDF5EF] placeholder:text-slate-400 dark:placeholder:text-slate-500"
         />
       </div>
@@ -1070,6 +1068,7 @@ export function LocationPermissionSection({
             confirmed={gpsConfirmed}
             resolvingAddress={resolvingAddress}
             onCoordsChange={onMapCoordsChange}
+            onSelectPlace={onSelectMapPlace}
             onConfirmLocation={onConfirmMapLocation}
             heightClass="h-[190px]"
           />

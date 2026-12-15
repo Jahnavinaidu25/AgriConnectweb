@@ -59,7 +59,8 @@ import {
 import { FarmLocationPickerMap, FarmLocationPreviewMap } from './LiveTrackingMap';
 import { ServiceImage } from './ServiceImage';
 import { VoiceMicButton } from './VoiceInputControl';
-import { detectLiveFarmGps, reverseGeocodeCoords } from '../utils/geolocation';
+import { LocationSearchResult, detectLiveFarmGps, reverseGeocodeCoords } from '../utils/geolocation';
+import { resolveListingPrice } from '../utils/marketplaceRules';
 
 interface ProviderHubViewProps {
   t: TranslationBundle;
@@ -170,8 +171,8 @@ export function ProviderHubView({
   const [additionalCharges, setAdditionalCharges] = useState('');
 
   const [priceUnit, setPriceUnit] = useState<PriceUnit>('hour');
-  const [primaryPrice, setPrimaryPrice] = useState<number>(1100);
-  const [pricePerHour, setPricePerHour] = useState<string>('1100');
+  const [primaryPriceInput, setPrimaryPriceInput] = useState<string>('');
+  const [pricePerHour, setPricePerHour] = useState<string>('');
   const [pricePerAcre, setPricePerAcre] = useState<string>('');
   const [pricePerDay, setPricePerDay] = useState<string>('');
 
@@ -295,8 +296,8 @@ export function ProviderHubView({
     setEquipmentDetails('');
     setAdditionalCharges('');
     setPriceUnit('hour');
-    setPrimaryPrice(1100);
-    setPricePerHour('1100');
+    setPrimaryPriceInput('');
+    setPricePerHour('');
     setPricePerAcre('');
     setPricePerDay('');
     const defaultAddr = activeAddress ?? providerAddresses[0] ?? null;
@@ -339,7 +340,7 @@ export function ProviderHubView({
     setEquipmentDetails('');
     setAdditionalCharges('');
     setPriceUnit(firstCat.defaultUnit);
-    setPrimaryPrice(900);
+    setPrimaryPriceInput('900');
     setPricePerHour('');
     setPricePerAcre(firstCat.defaultUnit === 'acre' ? '900' : '');
     setPricePerDay('');
@@ -386,7 +387,7 @@ export function ProviderHubView({
     setEquipmentDetails(svc.equipmentDetails);
     setAdditionalCharges(svc.additionalCharges ?? '');
     setPriceUnit(svc.priceUnit);
-    setPrimaryPrice(svc.price);
+    setPrimaryPriceInput(svc.price > 0 ? String(svc.price) : '');
     setPricePerHour(svc.pricePerHour ? String(svc.pricePerHour) : '');
     setPricePerAcre(svc.pricePerAcre ? String(svc.pricePerAcre) : '');
     setPricePerDay(svc.pricePerDay ? String(svc.pricePerDay) : '');
@@ -450,9 +451,9 @@ export function ProviderHubView({
       } else if (addr.district) {
         setListingDistrict(addr.district);
       }
-      const villageText = [addr.village, addr.taluk, addr.pincode].filter(Boolean).join(', ');
+      const villageText = [addr.village, addr.district, addr.state].filter(Boolean).join(', ');
       if (villageText) {
-        setListingVillage(villageText);
+        setListingVillage(villageText.slice(0, BLUEPRINT_LIMITS.LOCATION_MAX));
       } else if (addr.formattedAddress) {
         setListingVillage(addr.formattedAddress.slice(0, BLUEPRINT_LIMITS.LOCATION_MAX));
       }
@@ -495,6 +496,32 @@ export function ProviderHubView({
     await applyReverseGeocodedListingAddress(coords.lat, coords.lng);
   };
 
+  const handleSelectListingMapPlace = (place: LocationSearchResult) => {
+    setSelectedListingAddressId('');
+    setCustomLat(place.lat);
+    setCustomLng(place.lng);
+    setListingGpsConfirmed(false);
+    setListingGpsError(null);
+    setShowListingMapPicker(true);
+    const nextState = normalizeStateName(place.state);
+    setListingState(INDIA_STATES.includes(nextState) ? nextState : 'Other');
+    if (nextState === 'Karnataka') {
+      const normDist = normalizeKarnatakaDistrict(place.district);
+      if (isKarnatakaDistrict(normDist)) {
+        setListingDistrict(normDist);
+      }
+    } else if (place.district) {
+      setListingDistrict(place.district);
+    }
+    const villageText = [place.village, place.district].filter(Boolean).join(', ');
+    if (villageText) {
+      setListingVillage(villageText.slice(0, BLUEPRINT_LIMITS.LOCATION_MAX));
+    } else if (place.formattedAddress) {
+      setListingVillage(place.formattedAddress.slice(0, BLUEPRINT_LIMITS.LOCATION_MAX));
+    }
+    setListingGpsMsg(`${xt.gpsAttachedMsg}: ${place.lat.toFixed(5)}, ${place.lng.toFixed(5)}`);
+  };
+
   const handleConfirmListingMapLocation = () => {
     setListingGpsConfirmed(true);
     setListingGpsError(null);
@@ -521,14 +548,15 @@ export function ProviderHubView({
       const acNum = Math.max(0, Number(pricePerAcre) || 0);
       const dayNum = Math.max(0, Number(pricePerDay) || 0);
 
-      const resolvedPrimaryPrice =
-        priceUnit === 'hour' && hrNum > 0
-          ? hrNum
-          : priceUnit === 'acre' && acNum > 0
-            ? acNum
-            : priceUnit === 'day' && dayNum > 0
-              ? dayNum
-              : Math.max(1, Number(primaryPrice) || hrNum || acNum || dayNum || 500);
+      const resolvedPrimaryPrice = resolveListingPrice({
+        listingType: formMode,
+        priceInput: primaryPriceInput,
+        pricePerHour,
+        pricePerAcre,
+        pricePerDay,
+        priceUnit,
+        fallbackPrice: formMode === 'tractor' ? 0 : 500,
+      });
 
       const resolvedLocation =
         listingVillage.trim().slice(0, BLUEPRINT_LIMITS.LOCATION_MAX) ||
@@ -561,9 +589,9 @@ export function ProviderHubView({
           description: description.trim(),
           price: resolvedPrimaryPrice,
           priceUnit,
-          pricePerHour: hrNum || (priceUnit === 'hour' ? resolvedPrimaryPrice : 0),
-          pricePerAcre: acNum || (priceUnit === 'acre' ? resolvedPrimaryPrice : 0),
-          pricePerDay: dayNum || (priceUnit === 'day' ? resolvedPrimaryPrice : 0),
+          pricePerHour: hrNum,
+          pricePerAcre: acNum,
+          pricePerDay: dayNum,
           additionalCharges: additionalCharges.trim(),
           location: resolvedLocation,
           district: resolvedDistrict,
@@ -820,7 +848,13 @@ export function ProviderHubView({
               <div className="text-xs font-medium text-emerald-800 dark:text-emerald-300">{svc.brand}</div>
             )}
             <div className="font-mono-num text-sm font-bold text-[#111C16] dark:text-[#EDF5EF]">
-              ₹{svc.price.toLocaleString('en-IN')} / {unitLabel}
+              {svc.price > 0 ? (
+                <>
+                  ₹{svc.price.toLocaleString('en-IN')} / {unitLabel}
+                </>
+              ) : (
+                <span className="text-emerald-800 dark:text-emerald-300">{xt.priceOnRequestLabel}</span>
+              )}
             </div>
             <div className="flex flex-wrap gap-1.5 text-[11px] font-mono-num text-[#4A5951] dark:text-[#9BB0A3]">
               {svc.pricePerHour ? <span>₹{svc.pricePerHour}/hr</span> : null}
@@ -1223,7 +1257,7 @@ export function ProviderHubView({
                       <div className="flex flex-wrap items-center gap-3 shrink-0">
                         <div className="text-left lg:text-right">
                           <div className="font-mono-num text-base font-bold text-[#111C16] dark:text-[#EDF5EF]">
-                            ₹{b.totalAmount.toLocaleString('en-IN')}
+                            {b.totalAmount > 0 ? `₹${b.totalAmount.toLocaleString('en-IN')}` : xt.priceOnRequestLabel}
                           </div>
                           <div className="text-xs text-[#4A5951] dark:text-[#9BB0A3] tabular-nums">
                             {b.quantity} {unitLabel} ·{' '}
@@ -1500,11 +1534,11 @@ export function ProviderHubView({
         <div
           role="dialog"
           aria-modal="true"
-          className="fixed inset-0 z-50 bg-black/50 dark:bg-black/75 flex items-center justify-center p-4"
+          className="fixed inset-0 z-50 bg-black/50 dark:bg-black/75 flex items-center justify-center p-3 sm:p-4"
         >
           <form
             onSubmit={handleSubmitForm}
-            className="bg-white dark:bg-[#131D17] border border-[#E2E8E4] dark:border-[#26362C] rounded-xl max-w-2xl w-full max-h-[90vh] overflow-y-auto p-6 space-y-5"
+            className="bg-white dark:bg-[#131D17] border border-[#E2E8E4] dark:border-[#26362C] rounded-xl max-w-2xl w-full max-h-[90vh] overflow-y-auto p-4 sm:p-6 space-y-5"
           >
             <div className="flex items-center justify-between pb-3 border-b border-[#E2E8E4] dark:border-[#26362C]">
               <div>
@@ -1624,15 +1658,15 @@ export function ProviderHubView({
                         setPriceUnit(opt.defaultUnit);
                         setImageKey(opt.imageKey);
                         if (opt.defaultUnit === 'hour') {
-                          setPricePerHour(String(primaryPrice));
+                          setPricePerHour(primaryPriceInput);
                           setPricePerAcre('');
                           setPricePerDay('');
                         } else if (opt.defaultUnit === 'acre') {
-                          setPricePerAcre(String(primaryPrice));
+                          setPricePerAcre(primaryPriceInput);
                           setPricePerHour('');
                           setPricePerDay('');
                         } else if (opt.defaultUnit === 'day') {
-                          setPricePerDay(String(primaryPrice));
+                          setPricePerDay(primaryPriceInput);
                           setPricePerHour('');
                           setPricePerAcre('');
                         } else {
@@ -1699,7 +1733,7 @@ export function ProviderHubView({
               </div>
             )}
 
-            {/* Multi-Rate Pricing Section */}
+            {/* Multi-Rate Pricing Section (All pricing fields optional for equipment) */}
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 bg-[#F7F9F7] dark:bg-[#101914] border border-[#E2E8E4] dark:border-[#26362C] rounded-xl p-3.5">
               <div>
                 <label className="block text-xs font-medium text-[#111C16] dark:text-[#EDF5EF] mb-1">
@@ -1710,7 +1744,7 @@ export function ProviderHubView({
                   min={0}
                   value={pricePerHour}
                   onChange={(e) => setPricePerHour(e.target.value)}
-                  placeholder="Optional"
+                  placeholder={xt.optionalPriceLabel}
                   className="w-full px-3 py-2 bg-white dark:bg-[#131D17] border border-[#E2E8E4] dark:border-[#26362C] text-[#111C16] dark:text-[#EDF5EF] rounded-lg text-sm font-mono-num"
                 />
               </div>
@@ -1723,7 +1757,7 @@ export function ProviderHubView({
                   min={0}
                   value={pricePerAcre}
                   onChange={(e) => setPricePerAcre(e.target.value)}
-                  placeholder="Optional"
+                  placeholder={xt.optionalPriceLabel}
                   className="w-full px-3 py-2 bg-white dark:bg-[#131D17] border border-[#E2E8E4] dark:border-[#26362C] text-[#111C16] dark:text-[#EDF5EF] rounded-lg text-sm font-mono-num"
                 />
               </div>
@@ -1736,7 +1770,7 @@ export function ProviderHubView({
                   min={0}
                   value={pricePerDay}
                   onChange={(e) => setPricePerDay(e.target.value)}
-                  placeholder="Optional"
+                  placeholder={xt.optionalPriceLabel}
                   className="w-full px-3 py-2 bg-white dark:bg-[#131D17] border border-[#E2E8E4] dark:border-[#26362C] text-[#111C16] dark:text-[#EDF5EF] rounded-lg text-sm font-mono-num"
                 />
               </div>
@@ -1751,11 +1785,11 @@ export function ProviderHubView({
                     const nextUnit = e.target.value as PriceUnit;
                     setPriceUnit(nextUnit);
                     if (nextUnit === 'hour' && Number(pricePerHour) > 0) {
-                      setPrimaryPrice(Number(pricePerHour));
+                      setPrimaryPriceInput(pricePerHour);
                     } else if (nextUnit === 'acre' && Number(pricePerAcre) > 0) {
-                      setPrimaryPrice(Number(pricePerAcre));
+                      setPrimaryPriceInput(pricePerAcre);
                     } else if (nextUnit === 'day' && Number(pricePerDay) > 0) {
-                      setPrimaryPrice(Number(pricePerDay));
+                      setPrimaryPriceInput(pricePerDay);
                     }
                   }}
                   className="w-full px-3 py-2 bg-white dark:bg-[#131D17] border border-[#E2E8E4] dark:border-[#26362C] text-[#111C16] dark:text-[#EDF5EF] rounded-lg text-sm"
@@ -1771,18 +1805,24 @@ export function ProviderHubView({
               <div>
                 <label className="block text-xs font-medium text-[#111C16] dark:text-[#EDF5EF] mb-1">
                   {t.providerForm.priceLabel}
+                  {formMode === 'tractor' && (
+                    <span className="ml-1 text-[11px] font-normal text-[#4A5951] dark:text-[#9BB0A3]">
+                      ({xt.optionalPriceLabel})
+                    </span>
+                  )}
                 </label>
                 <input
                   type="number"
-                  min={1}
-                  required
-                  value={primaryPrice}
+                  min={formMode === 'tractor' ? 0 : 1}
+                  required={formMode !== 'tractor'}
+                  value={primaryPriceInput}
+                  placeholder={formMode === 'tractor' ? xt.optionalPriceLabel : '900'}
                   onChange={(e) => {
-                    const nextVal = Math.max(1, Number(e.target.value) || 1);
-                    setPrimaryPrice(nextVal);
-                    if (priceUnit === 'hour') setPricePerHour(String(nextVal));
-                    if (priceUnit === 'acre') setPricePerAcre(String(nextVal));
-                    if (priceUnit === 'day') setPricePerDay(String(nextVal));
+                    const raw = e.target.value;
+                    setPrimaryPriceInput(raw);
+                    if (priceUnit === 'hour') setPricePerHour(raw);
+                    if (priceUnit === 'acre') setPricePerAcre(raw);
+                    if (priceUnit === 'day') setPricePerDay(raw);
                   }}
                   className="w-full px-3 py-2 bg-white dark:bg-[#131D17] border border-[#E2E8E4] dark:border-[#26362C] text-[#111C16] dark:text-[#EDF5EF] rounded-lg text-sm font-mono-num"
                 />
@@ -1966,37 +2006,54 @@ export function ProviderHubView({
                 </p>
               )}
 
-              {customLat !== null && customLng !== null && (
-                <div className="space-y-2">
-                  <div className="flex flex-wrap items-center justify-between gap-2">
-                    <span className="text-[11px] font-mono-num text-emerald-800 dark:text-emerald-300">
-                      GPS: {customLat.toFixed(5)}, {customLng.toFixed(5)}
-                    </span>
-                    <button
-                      type="button"
-                      onClick={() => setShowListingMapPicker((v) => !v)}
-                      className="text-[11px] font-semibold text-emerald-800 dark:text-emerald-300 hover:underline cursor-pointer"
-                    >
-                      {showListingMapPicker ? t.mapTracking.hideMap : xt.adjustMarkerHint}
-                    </button>
-                  </div>
+              {(() => {
+                const hubForDist =
+                  LOCATION_HUBS.find(
+                    (h) => h.district.toLowerCase() === listingDistrict.trim().toLowerCase(),
+                  ) ?? LOCATION_HUBS[0];
+                const mapLat = customLat ?? hubForDist.lat;
+                const mapLng = customLng ?? hubForDist.lng;
+                return (
+                  <div className="space-y-2">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <span className="text-[11px] font-mono-num text-emerald-800 dark:text-emerald-300">
+                        {customLat !== null && customLng !== null
+                          ? `GPS: ${customLat.toFixed(5)}, ${customLng.toFixed(5)}`
+                          : xt.adjustMarkerHint}
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          if (!showListingMapPicker && (customLat === null || customLng === null)) {
+                            setCustomLat(hubForDist.lat);
+                            setCustomLng(hubForDist.lng);
+                          }
+                          setShowListingMapPicker((v) => !v);
+                        }}
+                        className="text-[11px] font-semibold text-emerald-800 dark:text-emerald-300 hover:underline cursor-pointer"
+                      >
+                        {showListingMapPicker ? t.mapTracking.hideMap : xt.adjustMarkerHint}
+                      </button>
+                    </div>
 
-                  {showListingMapPicker && (
-                    <FarmLocationPickerMap
-                      t={t}
-                      language={language}
-                      lat={customLat}
-                      lng={customLng}
-                      label={listingVillage || listingDistrict || xt.addressBookTitleProvider}
-                      confirmed={listingGpsConfirmed}
-                      resolvingAddress={resolvingListingAddr}
-                      onCoordsChange={handleListingMapCoordsChange}
-                      onConfirmLocation={handleConfirmListingMapLocation}
-                      heightClass="h-[220px]"
-                    />
-                  )}
-                </div>
-              )}
+                    {showListingMapPicker && (
+                      <FarmLocationPickerMap
+                        t={t}
+                        language={language}
+                        lat={mapLat}
+                        lng={mapLng}
+                        label={listingVillage || listingDistrict || xt.addressBookTitleProvider}
+                        confirmed={listingGpsConfirmed}
+                        resolvingAddress={resolvingListingAddr}
+                        onCoordsChange={handleListingMapCoordsChange}
+                        onSelectPlace={handleSelectListingMapPlace}
+                        onConfirmLocation={handleConfirmListingMapLocation}
+                        heightClass="h-[220px]"
+                      />
+                    )}
+                  </div>
+                );
+              })()}
             </div>
 
             <div>

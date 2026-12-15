@@ -39,6 +39,11 @@ service cloud.firestore {
         );
     }
 
+    function userHasRole(targetRole) {
+      return exists(/databases/$(database)/documents/users/$(request.auth.uid))
+        && get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role == targetRole;
+    }
+
     // Pillar 5: Bounded Photo List Validation (max 4 bounded URLs / compressed thumbnails)
     function isValidPhotoList(photos) {
       return photos is list
@@ -105,26 +110,27 @@ service cloud.firestore {
 
     function isValidSavedAddress(data) {
       return data.keys().hasAll([
-          'id', 'uid', 'roleType', 'label', 'surveyOrHouseNo', 'village',
-          'taluk', 'district', 'pincode', 'landmark', 'landAreaNote',
+          'id', 'uid', 'roleType', 'label', 'village', 'district',
           'lat', 'lng', 'isDefault', 'createdAt', 'updatedAt'
         ])
         && data.keys().hasOnly([
-          'id', 'uid', 'roleType', 'label', 'surveyOrHouseNo', 'village',
-          'taluk', 'district', 'pincode', 'landmark', 'landAreaNote',
+          'id', 'uid', 'roleType', 'label', 'state', 'village', 'fullAddress',
+          'district', 'surveyOrHouseNo', 'taluk', 'pincode', 'landmark', 'landAreaNote',
           'lat', 'lng', 'isDefault', 'createdAt', 'updatedAt'
         ])
         && isValidId(data.id)
         && isValidId(data.uid)
         && data.roleType in ['farmer', 'provider']
         && data.label is string && data.label.size() >= 1 && data.label.size() <= 60
-        && data.surveyOrHouseNo is string && data.surveyOrHouseNo.size() <= 80
-        && data.village is string && data.village.size() >= 2 && data.village.size() <= 100
-        && data.taluk is string && data.taluk.size() <= 80
+        && (!('state' in data) || (data.state is string && data.state.size() <= 80))
+        && data.village is string && data.village.size() >= 2 && data.village.size() <= 120
+        && (!('fullAddress' in data) || (data.fullAddress is string && data.fullAddress.size() <= 260))
         && data.district is string && data.district.size() >= 2 && data.district.size() <= 80
-        && data.pincode is string && data.pincode.size() <= 12
-        && data.landmark is string && data.landmark.size() <= 120
-        && data.landAreaNote is string && data.landAreaNote.size() <= 120
+        && (!('surveyOrHouseNo' in data) || (data.surveyOrHouseNo is string && data.surveyOrHouseNo.size() <= 80))
+        && (!('taluk' in data) || (data.taluk is string && data.taluk.size() <= 80))
+        && (!('pincode' in data) || (data.pincode is string && data.pincode.size() <= 12))
+        && (!('landmark' in data) || (data.landmark is string && data.landmark.size() <= 120))
+        && (!('landAreaNote' in data) || (data.landAreaNote is string && data.landAreaNote.size() <= 120))
         && data.lat is number && data.lat >= -90 && data.lat <= 90
         && data.lng is number && data.lng >= -180 && data.lng <= 180
         && data.isDefault is bool
@@ -337,6 +343,28 @@ service cloud.firestore {
         && data.updatedAt is timestamp;
     }
 
+    // Live Provider Tracking (1:1 with Active/Accepted Bookings)
+    function isValidTracking(data) {
+      return data.keys().hasAll([
+          'bookingId', 'farmerId', 'providerId', 'providerLat', 'providerLng',
+          'farmerLat', 'farmerLng', 'sharingActive', 'statusNote', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'bookingId', 'farmerId', 'providerId', 'providerLat', 'providerLng',
+          'farmerLat', 'farmerLng', 'sharingActive', 'statusNote', 'updatedAt'
+        ])
+        && isValidId(data.bookingId)
+        && isValidId(data.farmerId)
+        && isValidId(data.providerId)
+        && data.providerLat is number && data.providerLat >= -90 && data.providerLat <= 90
+        && data.providerLng is number && data.providerLng >= -180 && data.providerLng <= 180
+        && data.farmerLat is number && data.farmerLat >= -90 && data.farmerLat <= 90
+        && data.farmerLng is number && data.farmerLng >= -180 && data.farmerLng <= 180
+        && data.sharingActive is bool
+        && data.statusNote is string && data.statusNote.size() <= 120
+        && data.updatedAt is timestamp;
+    }
+
     // Users (Public Non-PII Profiles) + Private PII Subcollection
     match /users/{userId} {
       allow get: if isValidId(userId) && (isOwner(userId) || isAdmin() || isSignedIn());
@@ -346,6 +374,10 @@ service cloud.firestore {
         && userId == request.auth.uid
         && isValidUserProfile(incoming())
         && incoming().uid == request.auth.uid
+        && (!('allowedRoles' in incoming()) || (
+          incoming().allowedRoles.size() == 1
+          && incoming().allowedRoles[0] == incoming().role
+        ))
         && incoming().verificationStatus in ['none', 'pending']
         && incoming().createdAt == request.time
         && incoming().updatedAt == request.time;
@@ -427,9 +459,9 @@ service cloud.firestore {
           && incoming().createdAt == existing().createdAt
           && incoming().updatedAt == request.time
           && incoming().diff(existing()).affectedKeys().hasOnly([
-            'roleType', 'label', 'surveyOrHouseNo', 'village', 'taluk',
-            'district', 'pincode', 'landmark', 'landAreaNote', 'lat', 'lng',
-            'isDefault', 'updatedAt'
+            'roleType', 'label', 'state', 'village', 'fullAddress',
+            'district', 'surveyOrHouseNo', 'taluk', 'pincode', 'landmark', 'landAreaNote',
+            'lat', 'lng', 'isDefault', 'updatedAt'
           ]);
         allow delete: if isSignedIn()
           && isValidId(addressId)
@@ -469,7 +501,7 @@ service cloud.firestore {
       allow delete: if isAdmin() && isValidId(categoryId);
     }
 
-    // Services
+    // Services (Strictly managed by Service Providers or Admin)
     match /services/{serviceId} {
       allow get: if isValidId(serviceId)
         && (existing().isActive == true || (isSignedIn() && existing().providerId == request.auth.uid) || isAdmin());
@@ -481,6 +513,7 @@ service cloud.firestore {
         && isValidService(incoming())
         && incoming().id == serviceId
         && (incoming().providerId == request.auth.uid || isAdmin())
+        && (userHasRole('provider') || isAdmin())
         && incoming().isActive == true
         && (
           incoming().providerVerified == false
@@ -498,6 +531,7 @@ service cloud.firestore {
         && incoming().updatedAt == request.time
         && (
           (existing().providerId == request.auth.uid
+            && userHasRole('provider')
             && incoming().diff(existing()).affectedKeys().hasOnly([
               'providerName', 'listingType', 'categoryId', 'categoryName', 'subcategory', 'title',
               'brand', 'horsepower', 'tractorCategory',
@@ -513,10 +547,11 @@ service cloud.firestore {
             ])
           )
         );
-      allow delete: if isValidId(serviceId) && ((isSignedIn() && existing().providerId == request.auth.uid) || isAdmin());
+      allow delete: if isValidId(serviceId)
+        && ((isSignedIn() && existing().providerId == request.auth.uid && userHasRole('provider')) || isAdmin());
     }
 
-    // Bookings
+    // Bookings (Strictly initiated by Farmers, managed by assigned Provider/Farmer)
     match /bookings/{bookingId} {
       allow get: if isSignedIn()
         && isValidId(bookingId)
@@ -528,6 +563,8 @@ service cloud.firestore {
         && isValidBooking(incoming())
         && incoming().id == bookingId
         && incoming().farmerId == request.auth.uid
+        && (userHasRole('farmer') || isAdmin())
+        && (incoming().providerId != request.auth.uid || isAdmin())
         && incoming().status == 'pending'
         && incoming().paymentStatus in ['pending', 'paid_test']
         && incoming().hasReview == false
@@ -585,28 +622,6 @@ service cloud.firestore {
       allow delete: if isSignedIn()
         && isValidId(bookingId)
         && (existing().farmerId == request.auth.uid || existing().providerId == request.auth.uid || isAdmin());
-    }
-
-    // Live Provider Tracking (1:1 with Active/Accepted Bookings)
-    function isValidTracking(data) {
-      return data.keys().hasAll([
-          'bookingId', 'farmerId', 'providerId', 'providerLat', 'providerLng',
-          'farmerLat', 'farmerLng', 'sharingActive', 'statusNote', 'updatedAt'
-        ])
-        && data.keys().hasOnly([
-          'bookingId', 'farmerId', 'providerId', 'providerLat', 'providerLng',
-          'farmerLat', 'farmerLng', 'sharingActive', 'statusNote', 'updatedAt'
-        ])
-        && isValidId(data.bookingId)
-        && isValidId(data.farmerId)
-        && isValidId(data.providerId)
-        && data.providerLat is number && data.providerLat >= -90 && data.providerLat <= 90
-        && data.providerLng is number && data.providerLng >= -180 && data.providerLng <= 180
-        && data.farmerLat is number && data.farmerLat >= -90 && data.farmerLat <= 90
-        && data.farmerLng is number && data.farmerLng >= -180 && data.farmerLng <= 180
-        && data.sharingActive is bool
-        && data.statusNote is string && data.statusNote.size() <= 120
-        && data.updatedAt is timestamp;
     }
 
     match /tracking/{bookingId} {

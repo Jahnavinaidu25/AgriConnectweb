@@ -9,7 +9,7 @@
         "displayName": { "type": "string", "minLength": 1, "maxLength": 100 },
         "photoUrl": { "type": "string", "maxLength": 500 },
         "role": { "type": "string", "enum": ["farmer", "provider"] },
-        "allowedRoles": { "type": "array", "description": "Authorized dashboard roles for this account (1 to 2 items: farmer, provider)" },
+        "allowedRoles": { "type": "array", "description": "Single authorized role for this account (['farmer'] or ['provider'])" },
         "farmerDisplayName": { "type": "string", "maxLength": 100 },
         "farmerLocation": { "type": "string", "maxLength": 120 },
         "farmerDistrict": { "type": "string", "maxLength": 80 },
@@ -45,17 +45,19 @@
     },
     "SavedAddress": {
       "title": "SavedAddress",
-      "description": "Structured farm/land address (for farmers) or service base address (for providers)",
+      "description": "Structured farm/land address (for farmers) or service base address (for providers) with State, District, Village/Town, and Full Address",
       "type": "object",
       "properties": {
         "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
         "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
         "roleType": { "type": "string", "enum": ["farmer", "provider"] },
         "label": { "type": "string", "minLength": 1, "maxLength": 60 },
-        "surveyOrHouseNo": { "type": "string", "maxLength": 80 },
-        "village": { "type": "string", "minLength": 2, "maxLength": 100 },
-        "taluk": { "type": "string", "maxLength": 80 },
+        "state": { "type": "string", "maxLength": 80 },
+        "village": { "type": "string", "minLength": 2, "maxLength": 120 },
         "district": { "type": "string", "minLength": 2, "maxLength": 80 },
+        "fullAddress": { "type": "string", "maxLength": 260 },
+        "surveyOrHouseNo": { "type": "string", "maxLength": 80 },
+        "taluk": { "type": "string", "maxLength": 80 },
         "pincode": { "type": "string", "maxLength": 12 },
         "landmark": { "type": "string", "maxLength": 120 },
         "landAreaNote": { "type": "string", "maxLength": 120 },
@@ -65,7 +67,7 @@
         "createdAt": { "type": "string", "format": "date-time" },
         "updatedAt": { "type": "string", "format": "date-time" }
       },
-      "required": ["id", "uid", "roleType", "label", "surveyOrHouseNo", "village", "taluk", "district", "pincode", "landmark", "landAreaNote", "lat", "lng", "isDefault", "createdAt", "updatedAt"]
+      "required": ["id", "uid", "roleType", "label", "village", "district", "lat", "lng", "isDefault", "createdAt", "updatedAt"]
     },
     "AdminMarker": {
       "title": "AdminMarker",

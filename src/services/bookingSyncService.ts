@@ -28,31 +28,54 @@ export async function ensurePhoneApiSession(params: {
   phone: string;
   role?: 'farmer' | 'provider';
   displayName?: string;
-}): Promise<{ token: string; uid: string } | null> {
+  mode?: 'login' | 'register' | 'register_check' | 'sync';
+}): Promise<{ token: string; uid: string; role?: 'farmer' | 'provider'; needsOnboarding?: boolean } | null> {
   const cleanDigits = params.phone.replace(/\D/g, '');
   if (cleanDigits.length < 10) return null;
 
-  lastPhoneSessionParams = {
+  const payload = {
     phone: params.phone,
     role: params.role ?? 'farmer',
     displayName: params.displayName ?? '',
+    mode: params.mode ?? 'sync',
   };
 
   const res = await fetch('/api/auth/phone-session', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(lastPhoneSessionParams),
+    body: JSON.stringify(payload),
   });
   if (!res.ok) {
-    throw new Error('Unable to initialize phone session.');
+    const errMsg = await parseErrorMessage(res, 'Unable to initialize phone session.');
+    throw new Error(errMsg);
   }
-  const data = (await res.json()) as { token: string; uid: string };
-  inMemoryPhoneToken = data.token;
-  inMemoryPhoneUid = data.uid;
-  return data;
+  const data = (await res.json()) as {
+    token?: string;
+    uid: string;
+    role?: 'farmer' | 'provider';
+    needsOnboarding?: boolean;
+  };
+  if (data.token) {
+    lastPhoneSessionParams = {
+      phone: params.phone,
+      role: data.role ?? params.role ?? 'farmer',
+      displayName: params.displayName ?? '',
+    };
+    inMemoryPhoneToken = data.token;
+    inMemoryPhoneUid = data.uid;
+  }
+  return {
+    token: data.token ?? '',
+    uid: data.uid,
+    role: data.role,
+    needsOnboarding: data.needsOnboarding,
+  };
 }
 
 async function resolveBearerToken(forceRefresh = false): Promise<string | null> {
+  if (inMemoryPhoneToken && !forceRefresh && !auth.currentUser) {
+    return inMemoryPhoneToken;
+  }
   await auth.authStateReady();
   const fbUser = auth.currentUser;
   if (fbUser) {
@@ -113,11 +136,12 @@ export async function syncActorProfileToBackend(params: {
   providerPhone?: string;
   role?: string;
   displayName?: string;
-}): Promise<void> {
+  mode?: 'register' | 'sync';
+}): Promise<{ ok: boolean; error?: string }> {
   try {
     const token = await resolveBearerToken();
-    if (!token) return;
-    await fetch('/api/auth/sync-profile', {
+    if (!token) return { ok: true };
+    const res = await fetch('/api/auth/sync-profile', {
       method: 'POST',
       headers: {
         Authorization: `Bearer ${token}`,
@@ -125,8 +149,13 @@ export async function syncActorProfileToBackend(params: {
       },
       body: JSON.stringify(params),
     });
+    if (!res.ok && res.status !== 503) {
+      const msg = await parseErrorMessage(res, 'Unable to sync profile.');
+      return { ok: false, error: msg };
+    }
+    return { ok: true };
   } catch {
-    // non-fatal background profile sync
+    return { ok: true };
   }
 }
 

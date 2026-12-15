@@ -10,11 +10,25 @@ import {
   useMap,
   useMapsLibrary,
 } from '@vis.gl/react-google-maps';
-import { CheckCircle2, Clock, Loader2, MapPin, Move, Navigation, ShieldCheck, Tractor } from 'lucide-react';
+import {
+  CheckCircle2,
+  Clock,
+  Loader2,
+  MapPin,
+  Move,
+  Navigation,
+  Search,
+  ShieldCheck,
+  Tractor,
+  X,
+  ZoomIn,
+  ZoomOut,
+} from 'lucide-react';
 import { LocationHub } from '../data/catalog';
 import { EXTRA_TRANSLATIONS } from '../data/extraTranslations';
 import { TranslationBundle } from '../data/i18n';
 import { PreferredLanguage, ServiceListing } from '../types/marketplace';
+import { LocationSearchResult, searchLocationPlaces } from '../utils/geolocation';
 
 const GOOGLE_MAPS_API_KEY = import.meta.env.VITE_GOOGLE_MAPS_API_KEY || '';
 const ATTRIBUTION_IDS = ['gmp_mcp_codeassist_v1_aistudio'];
@@ -493,6 +507,7 @@ interface FarmLocationPickerMapProps {
   confirmed?: boolean;
   resolvingAddress?: boolean;
   onCoordsChange: (coords: { lat: number; lng: number }) => void;
+  onSelectPlace?: (place: LocationSearchResult) => void;
   onConfirmLocation?: () => void;
   heightClass?: string;
 }
@@ -506,11 +521,61 @@ export function FarmLocationPickerMap({
   confirmed = false,
   resolvingAddress = false,
   onCoordsChange,
+  onSelectPlace,
   onConfirmLocation,
   heightClass = 'h-[240px]',
 }: FarmLocationPickerMapProps) {
   const xt = EXTRA_TRANSLATIONS[language];
   const [openInfo, setOpenInfo] = useState(false);
+  const [searchQuery, setSearchQuery] = useState('');
+  const [searching, setSearching] = useState(false);
+  const [suggestions, setSuggestions] = useState<LocationSearchResult[]>([]);
+  const [searchAttempted, setSearchAttempted] = useState(false);
+  const [zoomLevel, setZoomLevel] = useState(14);
+  const fallbackCanvasRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    const clean = searchQuery.trim();
+    if (clean.length < 2) {
+      setSuggestions([]);
+      setSearching(false);
+      setSearchAttempted(false);
+      return;
+    }
+
+    const controller = new AbortController();
+    setSearching(true);
+    const timer = window.setTimeout(async () => {
+      try {
+        const results = await searchLocationPlaces(clean, controller.signal);
+        if (!controller.signal.aborted) {
+          setSuggestions(results);
+          setSearchAttempted(true);
+        }
+      } finally {
+        if (!controller.signal.aborted) {
+          setSearching(false);
+        }
+      }
+    }, 280);
+
+    return () => {
+      window.clearTimeout(timer);
+      controller.abort();
+    };
+  }, [searchQuery]);
+
+  const handlePickSuggestion = (place: LocationSearchResult) => {
+    setSearchQuery(place.label);
+    setSuggestions([]);
+    setSearchAttempted(false);
+    setZoomLevel(15);
+    if (onSelectPlace) {
+      onSelectPlace(place);
+    } else {
+      onCoordsChange({ lat: place.lat, lng: place.lng });
+    }
+  };
 
   const handleMarkerDragEnd = (ev: unknown) => {
     const e = ev as { latLng?: { lat: (() => number) | number; lng: (() => number) | number } | null };
@@ -525,6 +590,31 @@ export function FarmLocationPickerMap({
       });
     }
   };
+
+  const handleFallbackSurfaceClick = (e: React.MouseEvent<HTMLDivElement>) => {
+    const el = fallbackCanvasRef.current;
+    if (!el) return;
+    const rect = el.getBoundingClientRect();
+    if (rect.width <= 0 || rect.height <= 0) return;
+    const relX = (e.clientX - rect.left) / rect.width - 0.5;
+    const relY = 0.5 - (e.clientY - rect.top) / rect.height;
+    const span = 0.08 / Math.pow(2, Math.max(0, zoomLevel - 13));
+    const nextLat = Math.max(-85, Math.min(85, lat + relY * span));
+    const nextLng = Math.max(-180, Math.min(180, lng + relX * span));
+    onCoordsChange({
+      lat: Number(nextLat.toFixed(6)),
+      lng: Number(nextLng.toFixed(6)),
+    });
+  };
+
+  const nudgeCoords = (dLat: number, dLng: number) => {
+    onCoordsChange({
+      lat: Number(Math.max(-85, Math.min(85, lat + dLat)).toFixed(6)),
+      lng: Number(Math.max(-180, Math.min(180, lng + dLng)).toFixed(6)),
+    });
+  };
+
+  const stepDeg = Number((0.004 / Math.pow(1.4, Math.max(0, zoomLevel - 13))).toFixed(5));
 
   return (
     <div className="rounded-xl border border-emerald-700/30 dark:border-emerald-500/30 bg-white dark:bg-[#131D17] overflow-hidden">
@@ -541,18 +631,154 @@ export function FarmLocationPickerMap({
         )}
       </div>
 
+      {/* Live Place Search Bar */}
+      <div className="relative p-2.5 bg-[#F7F9F7] dark:bg-[#101914] border-b border-[#E2E8E4] dark:border-[#26362C]">
+        <div className="relative flex items-center">
+          <Search className="w-3.5 h-3.5 text-[#4A5951] dark:text-[#9BB0A3] absolute left-3 pointer-events-none" />
+          <input
+            type="text"
+            value={searchQuery}
+            onChange={(e) => setSearchQuery(e.target.value)}
+            placeholder={xt.searchLocationPlaceholder}
+            aria-label={xt.searchLocationPlaceholder}
+            className="w-full pl-8 pr-8 py-2 bg-white dark:bg-[#16221B] border border-[#E2E8E4] dark:border-[#26362C] rounded-lg text-xs text-[#111C16] dark:text-[#EDF5EF] placeholder:text-slate-400 dark:placeholder:text-slate-500 focus:outline-none focus:ring-2 focus:ring-emerald-700/25 focus:border-emerald-700 dark:focus:border-emerald-500"
+          />
+          {searching ? (
+            <Loader2 className="w-3.5 h-3.5 text-emerald-700 dark:text-emerald-400 animate-spin absolute right-2.5" />
+          ) : searchQuery.trim().length > 0 ? (
+            <button
+              type="button"
+              onClick={() => {
+                setSearchQuery('');
+                setSuggestions([]);
+                setSearchAttempted(false);
+              }}
+              aria-label="Clear location search"
+              className="absolute right-2.5 text-[#4A5951] dark:text-[#9BB0A3] hover:text-[#111C16] dark:hover:text-[#EDF5EF] cursor-pointer"
+            >
+              <X className="w-3.5 h-3.5" />
+            </button>
+          ) : null}
+        </div>
+
+        {(suggestions.length > 0 || (searchAttempted && !searching && searchQuery.trim().length >= 2)) && (
+          <div className="mt-1.5 max-h-44 overflow-y-auto rounded-lg border border-[#E2E8E4] dark:border-[#26362C] bg-white dark:bg-[#16221B] divide-y divide-[#E2E8E4] dark:divide-[#26362C] shadow-md z-20 relative">
+            {suggestions.length > 0 ? (
+              suggestions.map((item, idx) => (
+                <button
+                  key={`${item.lat}-${item.lng}-${idx}`}
+                  type="button"
+                  onClick={() => handlePickSuggestion(item)}
+                  className="w-full text-left px-3 py-2 hover:bg-emerald-50 dark:hover:bg-emerald-950/50 transition-colors cursor-pointer flex items-start gap-2"
+                >
+                  <MapPin className="w-3.5 h-3.5 text-emerald-700 dark:text-emerald-400 shrink-0 mt-0.5" />
+                  <div className="min-w-0">
+                    <div className="text-xs font-semibold text-[#111C16] dark:text-[#EDF5EF] truncate">
+                      {item.label}
+                    </div>
+                    <div className="text-[11px] text-[#4A5951] dark:text-[#9BB0A3] line-clamp-1">
+                      {item.formattedAddress}
+                    </div>
+                  </div>
+                </button>
+              ))
+            ) : (
+              <div className="px-3 py-2 text-[11px] text-[#4A5951] dark:text-[#9BB0A3]">
+                {searching ? xt.searchingLocation : xt.locationSearchNoResults}
+              </div>
+            )}
+          </div>
+        )}
+      </div>
+
       {!GOOGLE_MAPS_API_KEY ? (
         <div
-          className={`${heightClass} w-full bg-[#F7F9F7] dark:bg-[#101914] flex flex-col items-center justify-center p-4 text-center space-y-2`}
+          ref={fallbackCanvasRef}
+          onClick={handleFallbackSurfaceClick}
+          role="application"
+          aria-label={label || t.mapTracking.farmerPinLabel}
+          className={`${heightClass} w-full relative overflow-hidden bg-gradient-to-br from-emerald-50 via-[#F4F8F5] to-teal-50 dark:from-[#0E1712] dark:via-[#131E18] dark:to-[#101C15] cursor-crosshair select-none`}
+          style={{
+            backgroundImage:
+              'linear-gradient(to right, rgba(4,120,87,0.09) 1px, transparent 1px), linear-gradient(to bottom, rgba(4,120,87,0.09) 1px, transparent 1px)',
+            backgroundSize: '28px 28px',
+          }}
         >
-          <MapPin className="w-5 h-5 text-emerald-700 dark:text-emerald-400" />
-          <p className="text-xs font-semibold text-[#111C16] dark:text-[#EDF5EF]">
-            {label || t.mapTracking.farmerPinLabel}
-          </p>
-          <p className="text-xs font-mono-num text-[#4A5951] dark:text-[#9BB0A3]">
-            {lat.toFixed(6)}, {lng.toFixed(6)}
-          </p>
-          <p className="text-[11px] text-[#4A5951] dark:text-[#9BB0A3]">{t.mapTracking.mapUnavailable}</p>
+          {/* Zoom + Directional Adjust Controls */}
+          <div
+            className="absolute top-2.5 right-2.5 z-10 flex flex-col gap-1"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <button
+              type="button"
+              onClick={() => setZoomLevel((z) => Math.min(18, z + 1))}
+              aria-label="Zoom in map"
+              className="w-7 h-7 rounded-md bg-white/95 dark:bg-[#16221B]/95 border border-[#E2E8E4] dark:border-[#26362C] text-[#111C16] dark:text-[#EDF5EF] flex items-center justify-center shadow-sm hover:bg-emerald-50 dark:hover:bg-[#1E2E24] cursor-pointer"
+            >
+              <ZoomIn className="w-3.5 h-3.5" />
+            </button>
+            <button
+              type="button"
+              onClick={() => setZoomLevel((z) => Math.max(10, z - 1))}
+              aria-label="Zoom out map"
+              className="w-7 h-7 rounded-md bg-white/95 dark:bg-[#16221B]/95 border border-[#E2E8E4] dark:border-[#26362C] text-[#111C16] dark:text-[#EDF5EF] flex items-center justify-center shadow-sm hover:bg-emerald-50 dark:hover:bg-[#1E2E24] cursor-pointer"
+            >
+              <ZoomOut className="w-3.5 h-3.5" />
+            </button>
+          </div>
+
+          <div
+            className="absolute bottom-2.5 left-2.5 z-10 flex items-center gap-1"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <button
+              type="button"
+              onClick={() => nudgeCoords(stepDeg, 0)}
+              aria-label="Move pin north"
+              className="px-2 py-1 text-[10px] font-bold rounded bg-white/95 dark:bg-[#16221B]/95 border border-[#E2E8E4] dark:border-[#26362C] text-[#111C16] dark:text-[#EDF5EF] hover:bg-emerald-50 dark:hover:bg-[#1E2E24] cursor-pointer"
+            >
+              N
+            </button>
+            <button
+              type="button"
+              onClick={() => nudgeCoords(-stepDeg, 0)}
+              aria-label="Move pin south"
+              className="px-2 py-1 text-[10px] font-bold rounded bg-white/95 dark:bg-[#16221B]/95 border border-[#E2E8E4] dark:border-[#26362C] text-[#111C16] dark:text-[#EDF5EF] hover:bg-emerald-50 dark:hover:bg-[#1E2E24] cursor-pointer"
+            >
+              S
+            </button>
+            <button
+              type="button"
+              onClick={() => nudgeCoords(0, -stepDeg)}
+              aria-label="Move pin west"
+              className="px-2 py-1 text-[10px] font-bold rounded bg-white/95 dark:bg-[#16221B]/95 border border-[#E2E8E4] dark:border-[#26362C] text-[#111C16] dark:text-[#EDF5EF] hover:bg-emerald-50 dark:hover:bg-[#1E2E24] cursor-pointer"
+            >
+              W
+            </button>
+            <button
+              type="button"
+              onClick={() => nudgeCoords(0, stepDeg)}
+              aria-label="Move pin east"
+              className="px-2 py-1 text-[10px] font-bold rounded bg-white/95 dark:bg-[#16221B]/95 border border-[#E2E8E4] dark:border-[#26362C] text-[#111C16] dark:text-[#EDF5EF] hover:bg-emerald-50 dark:hover:bg-[#1E2E24] cursor-pointer"
+            >
+              E
+            </button>
+          </div>
+
+          {/* Center Pin */}
+          <div className="h-full w-full flex flex-col items-center justify-center p-4 text-center pointer-events-none">
+            <div className="w-10 h-10 rounded-full bg-emerald-700 text-white shadow-lg ring-4 ring-emerald-700/20 flex items-center justify-center mb-1.5">
+              <MapPin className="w-5 h-5" />
+            </div>
+            <div className="px-2.5 py-1 rounded-md bg-white/90 dark:bg-[#131D17]/90 border border-[#E2E8E4] dark:border-[#26362C] shadow-sm max-w-[260px]">
+              <p className="text-xs font-semibold text-[#111C16] dark:text-[#EDF5EF] truncate">
+                {label || t.mapTracking.farmerPinLabel}
+              </p>
+              <p className="text-[11px] font-mono-num text-[#4A5951] dark:text-[#9BB0A3]">
+                {lat.toFixed(6)}, {lng.toFixed(6)} · Z{zoomLevel}
+              </p>
+            </div>
+          </div>
         </div>
       ) : (
         <APIProvider apiKey={GOOGLE_MAPS_API_KEY} libraries={['marker']}>
@@ -561,7 +787,7 @@ export function FarmLocationPickerMap({
               <GoogleMap
                 mapId="DEMO_MAP_ID"
                 defaultCenter={{ lat, lng }}
-                defaultZoom={15}
+                defaultZoom={zoomLevel}
                 gestureHandling="greedy"
                 streetViewControl={false}
                 mapTypeControl={false}
@@ -577,7 +803,7 @@ export function FarmLocationPickerMap({
                 }}
                 style={{ width: '100%', height: '100%' }}
               >
-                <MapViewportSync lat={lat} lng={lng} />
+                <MapViewportSync lat={lat} lng={lng} zoom={zoomLevel} />
                 <AdvancedMarker
                   position={{ lat, lng }}
                   draggable={true}
@@ -633,6 +859,7 @@ export function FarmLocationPickerMap({
 
 interface MarketplaceServicesMapProps {
   t: TranslationBundle;
+  language?: PreferredLanguage;
   hub: LocationHub;
   services: Array<ServiceListing & { distanceKm: number; displayTitle: string }>;
   onSelectService: (svc: ServiceListing) => void;
@@ -640,10 +867,12 @@ interface MarketplaceServicesMapProps {
 
 export function MarketplaceServicesMap({
   t,
+  language = 'English',
   hub,
   services,
   onSelectService,
 }: MarketplaceServicesMapProps) {
+  const xt = EXTRA_TRANSLATIONS[language];
   const [activeId, setActiveId] = useState<string | null>(null);
 
   if (!GOOGLE_MAPS_API_KEY) {
@@ -706,7 +935,11 @@ export function MarketplaceServicesMap({
                   key={svc.id}
                   position={{ lat: svc.lat, lng: svc.lng }}
                   onClick={() => setActiveId(svc.id)}
-                  title={`${svc.displayTitle} — ₹${svc.price}`}
+                  title={
+                    svc.price > 0
+                      ? `${svc.displayTitle} — ₹${svc.price}`
+                      : `${svc.displayTitle} — ${xt.priceOnRequestLabel}`
+                  }
                 >
                   <Pin
                     background={svc.isAvailable ? '#047857' : '#64748b'}
@@ -747,10 +980,18 @@ export function MarketplaceServicesMap({
                       {activeService.providerName} · {activeService.district} ({activeService.distanceKm} km)
                     </div>
                     <div className="text-sm font-bold font-mono-num text-[#111C16]">
-                      ₹{activeService.price.toLocaleString('en-IN')}{' '}
-                      <span className="text-xs font-normal text-[#4A5951]">
-                        / {t.priceUnits[activeService.priceUnit] ?? activeService.priceUnit}
-                      </span>
+                      {activeService.price > 0 ? (
+                        <>
+                          ₹{activeService.price.toLocaleString('en-IN')}{' '}
+                          <span className="text-xs font-normal text-[#4A5951]">
+                            / {t.priceUnits[activeService.priceUnit] ?? activeService.priceUnit}
+                          </span>
+                        </>
+                      ) : (
+                        <span className="text-xs font-semibold text-emerald-800">
+                          {xt.priceOnRequestLabel}
+                        </span>
+                      )}
                     </div>
                     <button
                       type="button"

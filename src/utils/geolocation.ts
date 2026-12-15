@@ -1,4 +1,5 @@
 import { normalizeKarnatakaDistrict, normalizeStateName } from '../data/catalog';
+import { matchKarnatakaHubLocations } from './marketplaceRules';
 
 export interface DetectedCoordinates {
   lat: number;
@@ -27,6 +28,17 @@ export interface ReverseGeocodeAddress {
   pincode: string;
   landmark: string;
   source: 'google' | 'osm';
+}
+
+export interface LocationSearchResult {
+  label: string;
+  formattedAddress: string;
+  village: string;
+  district: string;
+  state: string;
+  lat: number;
+  lng: number;
+  source: 'google' | 'osm' | 'hub';
 }
 
 export interface GeoDetectResult {
@@ -152,6 +164,70 @@ export async function reverseGeocodeCoords(
   } catch (error) {
     window.clearTimeout(timer);
     throw error;
+  }
+}
+
+export async function searchLocationPlaces(
+  query: string,
+  signal?: AbortSignal,
+): Promise<LocationSearchResult[]> {
+  const clean = query.trim();
+  if (clean.length < 2) return [];
+
+  const hubFallback = (): LocationSearchResult[] =>
+    matchKarnatakaHubLocations(clean).map((h) => ({
+      label: h.displayName,
+      formattedAddress: h.formattedAddress,
+      village: h.village,
+      district: h.district,
+      state: h.state,
+      lat: h.lat,
+      lng: h.lng,
+      source: 'hub',
+    }));
+
+  try {
+    const res = await fetch(
+      `/api/geocode/search?q=${encodeURIComponent(clean)}`,
+      signal ? { signal } : undefined,
+    );
+    if (!res.ok) {
+      return hubFallback();
+    }
+    const payload = (await res.json()) as {
+      results?: (Partial<LocationSearchResult> & { displayName?: string })[];
+    };
+    const remote = Array.isArray(payload?.results) ? payload.results : [];
+    const normalized = remote
+      .filter((item) => Number.isFinite(Number(item.lat)) && Number.isFinite(Number(item.lng)))
+      .map((item) => {
+        const state = normalizeStateName(item.state || 'Karnataka');
+        const district =
+          state === 'Karnataka'
+            ? normalizeKarnatakaDistrict(item.district || '')
+            : String(item.district || '').trim();
+        const display = String(item.displayName || item.label || item.formattedAddress || clean).trim();
+        return {
+          label: display,
+          formattedAddress: String(item.formattedAddress || display || clean).trim(),
+          village: String(item.village || '').trim(),
+          district,
+          state,
+          lat: Number(Number(item.lat).toFixed(6)),
+          lng: Number(Number(item.lng).toFixed(6)),
+          source: item.source === 'google' ? 'google' : item.source === 'osm' ? 'osm' : 'hub',
+        } satisfies LocationSearchResult;
+      });
+
+    if (normalized.length > 0) {
+      return normalized;
+    }
+    return hubFallback();
+  } catch (err) {
+    if ((err as { name?: string })?.name === 'AbortError') {
+      return [];
+    }
+    return hubFallback();
   }
 }
 

@@ -5,7 +5,7 @@ import { AdminConsoleView } from './components/AdminConsoleView';
 import { AgriConnectLogo } from './components/AgriConnectLogo';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { FarmerBookingsView } from './components/FarmerBookingsView';
-import { LoginGateView, OnboardingRoleSelection } from './components/LoginGateView';
+import { LoginGateView, OnboardingRoleSelection, PortalAuthMode } from './components/LoginGateView';
 import { MarketplaceView } from './components/MarketplaceView';
 import { NotificationsModal, ProfileModal } from './components/ProfileAndNotificationsModal';
 import { ProviderHubView } from './components/ProviderHubView';
@@ -399,6 +399,15 @@ function getStoredPendingLoginRole(): OnboardingRoleSelection | null {
   }
 }
 
+function getStoredPendingAuthMode(): PortalAuthMode | null {
+  try {
+    const val = window.sessionStorage.getItem('agriconnect_pending_auth_mode');
+    return val === 'login' || val === 'register' ? val : null;
+  } catch {
+    return null;
+  }
+}
+
 function AgriConnectApp() {
   const [authReady, setAuthReady] = useState(false);
   const [user, setUser] = useState<User | null>(null);
@@ -442,6 +451,7 @@ function AgriConnectApp() {
   const [showAddressBookModal, setShowAddressBookModal] = useState(false);
   const [addressBookInitialView, setAddressBookInitialView] = useState<'list' | 'add'>('list');
   const [actionBanner, setActionBanner] = useState<string | null>(null);
+  const [loginGateError, setLoginGateError] = useState<string | null>(null);
   const [mapsQuotaExceeded, setMapsQuotaExceeded] = useState(false);
   const notifHydratedUidRef = useRef<string | null>(null);
   const seenNotifIdsRef = useRef<Set<string>>(new Set());
@@ -973,32 +983,36 @@ function AgriConnectApp() {
           applyLocalWorkspace(existingWs);
           setOtpVerified(true);
           setActiveView(existingWs.profile.role === 'provider' ? 'provider' : 'marketplace');
-          try {
-            await ensurePhoneApiSession({
-              phone: storedPhone,
-              role: existingWs.profile.role,
-              displayName: existingWs.profile.displayName,
-            });
-            setBackendSessionVersion((v) => v + 1);
-            const cloudMine = await fetchMySyncedServices().catch(() => [] as ServiceListing[]);
-            if (cloudMine.length > 0) {
-              const cloudIds = new Set(cloudMine.map((s) => s.id));
-              setProviderServices([...cloudMine, ...existingWs.services.filter((s) => !cloudIds.has(s.id))]);
-            }
-          } catch (err) {
-            console.warn('Phone session restore notice:', err);
-            window.setTimeout(() => {
-              void ensurePhoneApiSession({
+          setAuthReady(true);
+          void (async () => {
+            try {
+              await ensurePhoneApiSession({
                 phone: storedPhone,
                 role: existingWs.profile.role,
                 displayName: existingWs.profile.displayName,
-              })
-                .then((session) => {
-                  if (session) setBackendSessionVersion((v) => v + 1);
+              });
+              setBackendSessionVersion((v) => v + 1);
+              const cloudMine = await fetchMySyncedServices().catch(() => [] as ServiceListing[]);
+              if (cloudMine.length > 0) {
+                const cloudIds = new Set(cloudMine.map((s) => s.id));
+                setProviderServices([...cloudMine, ...existingWs.services.filter((s) => !cloudIds.has(s.id))]);
+              }
+            } catch (err) {
+              console.warn('Phone session restore notice:', err);
+              window.setTimeout(() => {
+                void ensurePhoneApiSession({
+                  phone: storedPhone,
+                  role: existingWs.profile.role,
+                  displayName: existingWs.profile.displayName,
                 })
-                .catch(() => null);
-            }, 1500);
-          }
+                  .then((session) => {
+                    if (session) setBackendSessionVersion((v) => v + 1);
+                  })
+                  .catch(() => null);
+              }, 1500);
+            }
+          })();
+          return;
         } else {
           clearPhoneApiSession();
           setProfile(null);
@@ -1030,60 +1044,64 @@ function AgriConnectApp() {
         setBackendSessionVersion((v) => v + 1);
 
         const pendingSel = getStoredPendingLoginRole();
+        const pendingMode = getStoredPendingAuthMode();
         try {
           window.sessionStorage.removeItem('agriconnect_pending_login_role');
+          window.sessionStorage.removeItem('agriconnect_pending_auth_mode');
         } catch {
           // ignore
         }
 
         if (userProf) {
-          // Authenticated with profile -> unlock immediately on first attempt & persist session
+          const existingRoleLabel =
+            userProf.role === 'provider' ? 'Service Provider' : 'Farmer';
+
+          if (pendingMode === 'register') {
+            await logOut();
+            clearPhoneApiSession();
+            setOtpVerified(false);
+            setProfile(null);
+            setPrivateInfo(null);
+            setLoginGateError(
+              `This Google account is already registered as a ${existingRoleLabel}. Please switch to Login in the ${existingRoleLabel} portal.`,
+            );
+            setAuthReady(true);
+            return;
+          }
+
+          if (pendingSel && userProf.role !== pendingSel && !adminFlag) {
+            await logOut();
+            clearPhoneApiSession();
+            setOtpVerified(false);
+            setProfile(null);
+            setPrivateInfo(null);
+            setLoginGateError(
+              `This Google account is registered as a ${existingRoleLabel}. Please use the ${existingRoleLabel} Login portal.`,
+            );
+            setAuthReady(true);
+            return;
+          }
+
+          setLoginGateError(null);
           setOtpVerified(true);
           persistPhoneSession(userPriv?.phone || '', true);
-
-          const allowed = getAllowedRolesForProfile(userProf);
-          let targetRole: UserRole = userProf.role;
-          if (pendingSel === 'farmer' || pendingSel === 'provider') {
-            if (allowed.includes(pendingSel)) {
-              targetRole = pendingSel;
-            } else {
-              const langForMsg = userProf.preferredLanguage || getStoredLanguage();
-              setActionBanner(EXTRA_TRANSLATIONS[langForMsg].roleUnauthorizedMsg);
-            }
+          setActiveView(userProf.role === 'provider' ? 'provider' : 'marketplace');
+        } else {
+          if (pendingMode === 'login') {
+            await logOut();
+            clearPhoneApiSession();
+            setOtpVerified(false);
+            const targetPortalLabel =
+              pendingSel === 'provider' ? 'Service Provider' : 'Farmer';
+            setLoginGateError(
+              `No ${targetPortalLabel} account found for this Google account. Switch to Register to create one.`,
+            );
+            setAuthReady(true);
+            return;
           }
-
-          if (targetRole !== userProf.role) {
-            const updatedProfile: UserProfile = { ...userProf, role: targetRole };
-            setProfile(updatedProfile);
-            void saveUserProfile({
-              uid: nextUser.uid,
-              existingProfile: userProf,
-              displayName: userProf.displayName,
-              photoUrl: userProf.photoUrl,
-              role: targetRole,
-              allowedRoles: allowed,
-              farmerDisplayName: userProf.farmerDisplayName,
-              farmerLocation: userProf.farmerLocation,
-              farmerDistrict: userProf.farmerDistrict,
-              providerDisplayName: userProf.providerDisplayName,
-              providerPhotoUrl: userProf.providerPhotoUrl,
-              providerLocation: userProf.providerLocation,
-              providerDistrict: userProf.providerDistrict,
-              location: userProf.location,
-              district: userProf.district,
-              preferredLanguage: userProf.preferredLanguage,
-              businessName: userProf.businessName,
-              verificationStatus: userProf.verificationStatus,
-              serviceRadiusKm: userProf.serviceRadiusKm,
-              licenceNumber: userProf.licenceNumber,
-              email: userPriv?.email ?? nextUser.email ?? '',
-              phone: userPriv?.phone ?? '',
-              providerPhone: userPriv?.providerPhone ?? userPriv?.phone ?? '',
-              address: userPriv?.address ?? '',
-            }).catch((err) => console.error('Failed to sync login role:', err));
+          if (pendingSel) {
+            setLoginSelectedRole(pendingSel);
           }
-
-          setActiveView(targetRole === 'provider' ? 'provider' : 'marketplace');
         }
       } catch (err) {
         console.error('Auth workspace load failed:', err);
@@ -1097,10 +1115,15 @@ function AgriConnectApp() {
     return unsub;
   }, [loadUserWorkspace, applyLocalWorkspace]);
 
-  const handleSignIn = async (selectedSelection: OnboardingRoleSelection = loginSelectedRole) => {
+  const handleSignIn = async (
+    selectedSelection: OnboardingRoleSelection = loginSelectedRole,
+    authMode: PortalAuthMode = 'login',
+  ) => {
+    setLoginGateError(null);
     setLoginSelectedRole(selectedSelection === 'provider' ? 'provider' : 'farmer');
     try {
       window.sessionStorage.setItem('agriconnect_pending_login_role', selectedSelection);
+      window.sessionStorage.setItem('agriconnect_pending_auth_mode', authMode);
       window.sessionStorage.setItem('agriconnect_otp_verified', 'true');
     } catch {
       // ignore
@@ -1112,7 +1135,9 @@ function AgriConnectApp() {
   const handlePhoneOtpVerified = async (
     verifiedPhone: string,
     selectedSelection: OnboardingRoleSelection,
+    authMode: PortalAuthMode = 'login',
   ): Promise<'entered' | 'needs_onboarding'> => {
+    setLoginGateError(null);
     setLoginSelectedRole(selectedSelection === 'provider' ? 'provider' : 'farmer');
     setActivePhone(verifiedPhone);
     try {
@@ -1123,14 +1148,16 @@ function AgriConnectApp() {
     }
 
     if (user && profile) {
-      const allowed = getAllowedRolesForProfile(profile);
-      let targetRole = profile.role;
-      if (selectedSelection === 'farmer' || selectedSelection === 'provider') {
-        if (allowed.includes(selectedSelection)) {
-          targetRole = selectedSelection;
-        } else {
-          setActionBanner(xt.roleUnauthorizedMsg);
-        }
+      const existingRoleLabel = profile.role === 'provider' ? 'Service Provider' : 'Farmer';
+      if (profile.role !== selectedSelection) {
+        throw new Error(
+          `This account is registered as a ${existingRoleLabel}. Please use the ${existingRoleLabel} portal.`,
+        );
+      }
+      if (authMode === 'register') {
+        throw new Error(
+          `An account is already registered as a ${existingRoleLabel}. Please switch to Login.`,
+        );
       }
 
       persistPhoneSession(verifiedPhone, true);
@@ -1142,18 +1169,14 @@ function AgriConnectApp() {
       }
 
       const needsPhoneSync = !privateInfo?.phone || privateInfo.phone === 'Not provided';
-      const needsRoleSync = profile.role !== targetRole;
-      if (needsRoleSync) {
-        setProfile({ ...profile, role: targetRole });
-      }
-      if (needsPhoneSync || needsRoleSync) {
+      if (needsPhoneSync) {
         await saveUserProfile({
           uid: user.uid,
           existingProfile: profile,
           displayName: profile.displayName,
           photoUrl: profile.photoUrl,
-          role: targetRole,
-          allowedRoles: allowed,
+          role: profile.role,
+          allowedRoles: [profile.role],
           farmerDisplayName: profile.farmerDisplayName,
           farmerLocation: profile.farmerLocation,
           farmerDistrict: profile.farmerDistrict,
@@ -1169,12 +1192,12 @@ function AgriConnectApp() {
           serviceRadiusKm: profile.serviceRadiusKm,
           licenceNumber: profile.licenceNumber,
           email: privateInfo?.email ?? user.email ?? '',
-          phone: needsPhoneSync ? verifiedPhone : (privateInfo?.phone ?? verifiedPhone),
+          phone: verifiedPhone,
           providerPhone: privateInfo?.providerPhone ?? privateInfo?.phone ?? verifiedPhone,
           address: privateInfo?.address ?? '',
         });
       }
-      setActiveView(targetRole === 'provider' ? 'provider' : 'marketplace');
+      setActiveView(profile.role === 'provider' ? 'provider' : 'marketplace');
       return 'entered';
     }
 
@@ -1192,33 +1215,27 @@ function AgriConnectApp() {
       const resolvedWs = readLocalPhoneWorkspace(verifiedPhone);
 
       if (resolvedWs) {
-        const allowed = getAllowedRolesForProfile(resolvedWs.profile);
-        let targetRole = resolvedWs.profile.role;
-        if (selectedSelection === 'farmer' || selectedSelection === 'provider') {
-          if (allowed.includes(selectedSelection)) {
-            targetRole = selectedSelection;
-          } else {
-            setActionBanner(xt.roleUnauthorizedMsg);
-          }
+        const existingRole = resolvedWs.profile.role;
+        const existingRoleLabel = existingRole === 'provider' ? 'Service Provider' : 'Farmer';
+        if (existingRole !== selectedSelection) {
+          throw new Error(
+            `This phone number is already registered as a ${existingRoleLabel}. Please switch to the ${existingRoleLabel} Login portal.`,
+          );
+        }
+        if (authMode === 'register') {
+          throw new Error(
+            `This phone number is already registered as a ${existingRoleLabel}. Please switch to Login.`,
+          );
         }
 
-        const syncedWs: LocalPhoneWorkspace =
-          resolvedWs.profile.role !== targetRole
-            ? {
-                ...resolvedWs,
-                profile: { ...resolvedWs.profile, role: targetRole },
-              }
-            : resolvedWs;
-        if (syncedWs !== resolvedWs) {
-          writeLocalPhoneWorkspace(verifiedPhone, syncedWs);
-        }
         await ensurePhoneApiSession({
           phone: verifiedPhone,
-          role: targetRole,
-          displayName: syncedWs.profile.displayName,
+          role: existingRole,
+          displayName: resolvedWs.profile.displayName,
+          mode: 'sync',
         });
         setBackendSessionVersion((v) => v + 1);
-        applyLocalWorkspace(syncedWs);
+        applyLocalWorkspace(resolvedWs);
         persistPhoneSession(verifiedPhone, true);
         setOtpVerified(true);
         try {
@@ -1226,9 +1243,85 @@ function AgriConnectApp() {
         } catch {
           // ignore
         }
-        setActiveView(targetRole === 'provider' ? 'provider' : 'marketplace');
+        setActiveView(existingRole === 'provider' ? 'provider' : 'marketplace');
         return 'entered';
       }
+
+      if (authMode === 'login') {
+        const session = await ensurePhoneApiSession({
+          phone: verifiedPhone,
+          role: selectedSelection,
+          displayName: '',
+          mode: 'login',
+        });
+        if (!session?.uid) {
+          throw new Error('No account found for this phone number. Please register first.');
+        }
+        const resolvedRole: UserRole = session.role === 'provider' ? 'provider' : 'farmer';
+        if (resolvedRole !== selectedSelection) {
+          const oppLabel = resolvedRole === 'provider' ? 'Service Provider' : 'Farmer';
+          throw new Error(
+            `This phone number is registered as a ${oppLabel}. Please use the ${oppLabel} Login portal.`,
+          );
+        }
+        const nowIso = new Date().toISOString();
+        const fallbackHub = LOCATION_HUBS[0];
+        const restoredProfile: UserProfile = {
+          uid: session.uid,
+          displayName: resolvedRole === 'provider' ? 'Service Provider' : 'Farmer',
+          photoUrl: '',
+          role: resolvedRole,
+          allowedRoles: [resolvedRole],
+          farmerDisplayName: resolvedRole === 'farmer' ? 'Farmer' : '',
+          providerDisplayName: resolvedRole === 'provider' ? 'Service Provider' : '',
+          location: fallbackHub.name,
+          district: fallbackHub.district,
+          preferredLanguage: language,
+          businessName: '',
+          verificationStatus: 'none',
+          serviceRadiusKm: 25,
+          licenceNumber: '',
+          createdAt: nowIso,
+          updatedAt: nowIso,
+        };
+        const restoredWs: LocalPhoneWorkspace = {
+          profile: restoredProfile,
+          privateInfo: {
+            uid: session.uid,
+            email: '',
+            phone: verifiedPhone,
+            providerPhone: resolvedRole === 'provider' ? verifiedPhone : '',
+            address: fallbackHub.district,
+            updatedAt: nowIso,
+          },
+          addresses: [],
+          services: [],
+          bookings: [],
+          reviews: [],
+          notifications: [],
+        };
+        writeLocalPhoneWorkspace(verifiedPhone, restoredWs);
+        setBackendSessionVersion((v) => v + 1);
+        applyLocalWorkspace(restoredWs);
+        persistPhoneSession(verifiedPhone, true);
+        setOtpVerified(true);
+        await syncCloudBookingsState(session.uid);
+        try {
+          window.sessionStorage.removeItem('agriconnect_pending_login_role');
+        } catch {
+          // ignore
+        }
+        setActiveView(resolvedRole === 'provider' ? 'provider' : 'marketplace');
+        return 'entered';
+      }
+
+      // Register mode with no local workspace -> check backend so duplicate / cross-role registrations are blocked immediately
+      await ensurePhoneApiSession({
+        phone: verifiedPhone,
+        role: selectedSelection,
+        displayName: '',
+        mode: 'register_check',
+      });
     }
 
     return 'needs_onboarding';
@@ -1237,6 +1330,7 @@ function AgriConnectApp() {
   const handleSignOut = async () => {
     clearPhoneApiSession();
     setBackendSessionVersion(0);
+    setLoginGateError(null);
     setOtpVerified(false);
     setActivePhone('');
     persistPhoneSession('', false);
@@ -1347,13 +1441,10 @@ function AgriConnectApp() {
         uid: profile.uid,
         roleType: input.roleType,
         label: input.label,
-        surveyOrHouseNo: input.surveyOrHouseNo,
+        state: input.state,
         village: input.village,
-        taluk: input.taluk,
+        fullAddress: input.fullAddress,
         district: input.district,
-        pincode: input.pincode,
-        landmark: input.landmark,
-        landAreaNote: input.landAreaNote,
         lat: input.lat,
         lng: input.lng,
         isDefault: input.isDefault,
@@ -1405,13 +1496,10 @@ function AgriConnectApp() {
       existingAddresses: savedAddresses,
       roleType: input.roleType,
       label: input.label,
-      surveyOrHouseNo: input.surveyOrHouseNo,
+      state: input.state,
       village: input.village,
-      taluk: input.taluk,
+      fullAddress: input.fullAddress,
       district: input.district,
-      pincode: input.pincode,
-      landmark: input.landmark,
-      landAreaNote: input.landAreaNote,
       lat: input.lat,
       lng: input.lng,
       isDefault: input.isDefault,
@@ -1610,6 +1698,7 @@ function AgriConnectApp() {
         phone: targetPhone,
         role: safeRole,
         displayName: nextProfile.displayName,
+        mode: isInitialOnboarding ? 'register' : 'sync',
       });
       setBackendSessionVersion((v) => v + 1);
       applyLocalWorkspace(nextWs);
@@ -1626,6 +1715,18 @@ function AgriConnectApp() {
         setActionBanner('Profile saved.');
       }
       return;
+    }
+
+    const backendCheck = await syncActorProfileToBackend({
+      email: user.email ?? '',
+      phone: data.phone,
+      providerPhone: data.providerPhone || data.phone,
+      role: safeRole,
+      displayName: data.displayName,
+      mode: isInitialOnboarding ? 'register' : 'sync',
+    });
+    if (!backendCheck.ok) {
+      throw new Error(backendCheck.error || 'Unable to save profile for this account role.');
     }
 
     await saveUserProfile({
@@ -2378,6 +2479,8 @@ function AgriConnectApp() {
         existingProfile={profile}
         initialPhone={privateInfo?.phone || activePhone}
         initialRole={loginSelectedRole}
+        externalError={loginGateError}
+        onClearExternalError={() => setLoginGateError(null)}
         language={language}
         onChangeLanguage={handleLanguageChange}
         t={t}

@@ -136,13 +136,15 @@ export async function saveUserAddress(params: {
   existingAddresses: SavedAddress[];
   roleType: UserRole;
   label: string;
-  surveyOrHouseNo: string;
+  state?: string;
   village: string;
-  taluk: string;
+  fullAddress?: string;
   district: string;
-  pincode: string;
-  landmark: string;
-  landAreaNote: string;
+  surveyOrHouseNo?: string;
+  taluk?: string;
+  pincode?: string;
+  landmark?: string;
+  landAreaNote?: string;
   lat: number;
   lng: number;
   isDefault: boolean;
@@ -164,10 +166,12 @@ export async function saveUserAddress(params: {
         });
     }
 
+    const cleanState = clampStr(params.state ?? 'Karnataka', 80) || 'Karnataka';
     const cleanDistrict = clampStr(params.district, BLUEPRINT_LIMITS.DISTRICT_MAX);
     const safeDistrict = cleanDistrict.length >= 2 ? cleanDistrict : 'Mandya';
     const cleanVillage = clampStr(params.village, BLUEPRINT_LIMITS.ADDR_VILLAGE_MAX);
     const safeVillage = cleanVillage.length >= 2 ? cleanVillage : safeDistrict;
+    const cleanFullAddress = clampStr(params.fullAddress ?? '', 260) || safeVillage;
     const cleanLabel = clampStr(params.label, BLUEPRINT_LIMITS.ADDR_LABEL_MAX) || 'Farm Address';
     const rawLat = Number(params.lat);
     const rawLng = Number(params.lng);
@@ -177,13 +181,10 @@ export async function saveUserAddress(params: {
     const baseFields = {
       roleType: params.roleType,
       label: cleanLabel,
-      surveyOrHouseNo: clampStr(params.surveyOrHouseNo, BLUEPRINT_LIMITS.ADDR_SURVEY_MAX),
+      state: cleanState,
       village: safeVillage,
-      taluk: clampStr(params.taluk, BLUEPRINT_LIMITS.ADDR_TALUK_MAX),
+      fullAddress: cleanFullAddress,
       district: safeDistrict,
-      pincode: clampStr(params.pincode, BLUEPRINT_LIMITS.ADDR_PINCODE_MAX),
-      landmark: clampStr(params.landmark, BLUEPRINT_LIMITS.ADDR_LANDMARK_MAX),
-      landAreaNote: clampStr(params.landAreaNote, BLUEPRINT_LIMITS.ADDR_LAND_NOTE_MAX),
       lat: safeLat,
       lng: safeLng,
       isDefault: Boolean(params.isDefault),

@@ -100,4 +100,22 @@ export const dirtyDozenPayloads = [
     payload: { recipientId: 'u1', isRead: true },
     expected: 'PERMISSION_DENIED',
   },
+  {
+    name: '13_farmer_creates_provider_service',
+    path: '/services/s2',
+    operation: 'create',
+    callerUid: 'f1',
+    callerRole: 'farmer',
+    payload: { providerId: 'f1', title: 'Unauthorized Tractor' },
+    expected: 'PERMISSION_DENIED',
+  },
+  {
+    name: '14_provider_creates_booking',
+    path: '/bookings/b2',
+    operation: 'create',
+    callerUid: 'p1',
+    callerRole: 'provider',
+    payload: { serviceId: 's1', farmerId: 'p1', providerId: 'p1', status: 'pending' },
+    expected: 'PERMISSION_DENIED',
+  },
 ] as const;

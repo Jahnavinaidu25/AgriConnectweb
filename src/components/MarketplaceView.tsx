@@ -61,7 +61,7 @@ import {
   getBookingTypeForService,
   getFarmerNameForProfile,
 } from '../types/marketplace';
-import { detectLiveFarmGps, reverseGeocodeCoords } from '../utils/geolocation';
+import { LocationSearchResult, detectLiveFarmGps, reverseGeocodeCoords } from '../utils/geolocation';
 import { FindNearbyTractors } from './FindNearbyTractors';
 import {
   LocationPermissionSection,
@@ -568,7 +568,7 @@ export function MarketplaceView({
         setBookingDistrict(mappedDistrict);
       }
 
-      const parts = [geo.village, geo.taluk, mappedDistrict || geo.district, geo.pincode].filter(Boolean);
+      const parts = [geo.village, mappedDistrict || geo.district, mappedState || geo.state].filter(Boolean);
       const nextSummary = parts.length > 0 ? parts.join(', ') : geo.formattedAddress;
       if (nextSummary) {
         setServiceLocation(nextSummary.slice(0, 200));
@@ -618,6 +618,33 @@ export function MarketplaceView({
     setGpsError(null);
     setGpsLocationMsg(`${xt.fieldCoordsSaved}: ${coords.lat.toFixed(5)}, ${coords.lng.toFixed(5)}`);
     void applyReverseGeocodedBookingLocation(coords.lat, coords.lng);
+  };
+
+  const handleSelectBookingMapPlace = (place: LocationSearchResult) => {
+    setSelectedBookingAddressId('');
+    setFarmerLat(place.lat);
+    setFarmerLng(place.lng);
+    setGpsConfirmed(false);
+    setGpsError(null);
+    setServiceFormState((prev) =>
+      prev ? { ...prev, locationPermissionGranted: true } : prev,
+    );
+    const mappedState = place.state ? normalizeStateName(place.state) : '';
+    const mappedDistrict = place.district ? normalizeKarnatakaDistrict(place.district) : '';
+    if (mappedState) {
+      setBookingState(mappedState);
+    } else if (mappedDistrict && isKarnatakaDistrict(mappedDistrict)) {
+      setBookingState('Karnataka');
+    }
+    if (mappedDistrict) {
+      setBookingDistrict(mappedDistrict);
+    }
+    const parts = [place.village, mappedDistrict || place.district, mappedState || place.state].filter(Boolean);
+    const nextSummary = parts.length > 0 ? parts.join(', ') : place.formattedAddress;
+    if (nextSummary) {
+      setServiceLocation(nextSummary.slice(0, 200));
+    }
+    setGpsLocationMsg(`${xt.fieldCoordsSaved}: ${place.lat.toFixed(5)}, ${place.lng.toFixed(5)}`);
   };
 
   const handleConfirmBookingMapLocation = () => {
@@ -692,7 +719,7 @@ export function MarketplaceView({
         selectedPriceUnit: selectedRateUnit,
         selectedUnitPrice: activeUnitPrice,
         notes,
-        payNowTestMode,
+        payNowTestMode: activeUnitPrice > 0 ? payNowTestMode : false,
       });
       setBookingBanner(t.bookingModal.bookingSuccess);
       setNotes('');
@@ -942,7 +969,9 @@ export function MarketplaceView({
                         </div>
                         <div className="text-right shrink-0">
                           <div className="text-xs font-mono-num font-bold text-emerald-800 dark:text-emerald-300">
-                            ₹{svc.price.toLocaleString('en-IN')} / {getUnitLabel(svc.priceUnit)}
+                            {svc.price > 0
+                              ? `₹${svc.price.toLocaleString('en-IN')} / ${getUnitLabel(svc.priceUnit)}`
+                              : xt.priceOnRequestLabel}
                           </div>
                           <div className="text-[11px] font-semibold text-emerald-700 dark:text-emerald-400">
                             {t.marketplace.bookNow}
@@ -1253,11 +1282,19 @@ export function MarketplaceView({
                 <div className="px-5 py-4 border-t border-[#E2E8E4] dark:border-[#26362C] flex items-center justify-between gap-3">
                   <div>
                     <div className="font-mono-num text-lg font-bold text-[#111C16] dark:text-[#EDF5EF]">
-                      ₹{svc.price.toLocaleString('en-IN')}
-                      <span className="text-xs font-normal text-[#4A5951] dark:text-[#9BB0A3]">
-                        {' '}
-                        / {getUnitLabel(svc.priceUnit)}
-                      </span>
+                      {svc.price > 0 ? (
+                        <>
+                          ₹{svc.price.toLocaleString('en-IN')}
+                          <span className="text-xs font-normal text-[#4A5951] dark:text-[#9BB0A3]">
+                            {' '}
+                            / {getUnitLabel(svc.priceUnit)}
+                          </span>
+                        </>
+                      ) : (
+                        <span className="text-sm font-semibold text-emerald-800 dark:text-emerald-300">
+                          {xt.priceOnRequestLabel}
+                        </span>
+                      )}
                     </div>
                   </div>
 
@@ -1329,7 +1366,9 @@ export function MarketplaceView({
                     <td className="py-3 pr-4 text-xs text-[#4A5951] dark:text-[#9BB0A3]">{t.marketplace.tableRate}</td>
                     {compareServices.map((svc) => (
                       <td key={svc.id} className="py-3 px-4 font-mono-num font-semibold">
-                        ₹{svc.price.toLocaleString('en-IN')} / {getUnitLabel(svc.priceUnit)}
+                        {svc.price > 0
+                          ? `₹${svc.price.toLocaleString('en-IN')} / ${getUnitLabel(svc.priceUnit)}`
+                          : xt.priceOnRequestLabel}
                       </td>
                     ))}
                   </tr>
@@ -1388,7 +1427,7 @@ export function MarketplaceView({
         <div
           role="dialog"
           aria-modal="true"
-          className="fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex items-center justify-center p-4"
+          className="fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex items-center justify-center p-3 sm:p-4"
         >
           <div className="bg-white dark:bg-[#131D17] border border-[#E2E8E4] dark:border-[#26362C] rounded-xl max-w-4xl w-full max-h-[90vh] overflow-y-auto">
             <div className="sticky top-0 bg-white dark:bg-[#131D17] border-b border-[#E2E8E4] dark:border-[#26362C] px-6 py-4 flex items-center justify-between gap-4 z-10">
@@ -1538,10 +1577,18 @@ export function MarketplaceView({
                 >
                   <div className="flex items-baseline justify-between pb-3 border-b border-[#E2E8E4] dark:border-[#26362C]">
                     <div>
-                      <span className="font-mono-num text-2xl font-bold text-[#111C16] dark:text-[#EDF5EF]">
-                        ₹{activeUnitPrice.toLocaleString('en-IN')}
-                      </span>
-                      <span className="text-xs text-[#4A5951] dark:text-[#9BB0A3]"> / {getUnitLabel(selectedRateUnit)}</span>
+                      {activeUnitPrice > 0 ? (
+                        <>
+                          <span className="font-mono-num text-2xl font-bold text-[#111C16] dark:text-[#EDF5EF]">
+                            ₹{activeUnitPrice.toLocaleString('en-IN')}
+                          </span>
+                          <span className="text-xs text-[#4A5951] dark:text-[#9BB0A3]"> / {getUnitLabel(selectedRateUnit)}</span>
+                        </>
+                      ) : (
+                        <span className="text-base font-bold text-emerald-800 dark:text-emerald-300">
+                          {xt.priceOnRequestLabel}
+                        </span>
+                      )}
                     </div>
                     <span className="text-xs font-medium text-emerald-800 dark:text-emerald-300">
                       {activeService.isAvailable ? t.marketplace.available : t.marketplace.busy}
@@ -1735,6 +1782,7 @@ export function MarketplaceView({
                     }
                     onCaptureGps={handleCaptureBookingGps}
                     onMapCoordsChange={handleBookingMapCoordsChange}
+                    onSelectMapPlace={handleSelectBookingMapPlace}
                     onConfirmMapLocation={handleConfirmBookingMapLocation}
                   />
 
@@ -1821,12 +1869,12 @@ export function MarketplaceView({
                       <div className="text-xs font-medium text-[#111C16] dark:text-[#EDF5EF] mb-1.5">
                         {t.bookingModal.paymentMethod}
                       </div>
-                      <div className="grid grid-cols-2 gap-2">
+                      <div className={`grid ${activeUnitPrice > 0 ? 'grid-cols-2' : 'grid-cols-1'} gap-2`}>
                         <button
                           type="button"
                           onClick={() => setPayNowTestMode(false)}
                           className={`p-2.5 rounded-lg border text-left transition-colors cursor-pointer ${
-                            !payNowTestMode
+                            !payNowTestMode || activeUnitPrice <= 0
                               ? 'border-emerald-700 dark:border-emerald-500 bg-emerald-50 dark:bg-emerald-950/60 text-[#111C16] dark:text-[#EDF5EF] ring-1 ring-emerald-700 dark:ring-emerald-500'
                               : 'border-[#E2E8E4] dark:border-[#26362C] bg-white dark:bg-[#131D17] text-[#4A5951] dark:text-[#9BB0A3]'
                           }`}
@@ -1836,20 +1884,22 @@ export function MarketplaceView({
                             {t.bookingModal.payOnSpotDesc}
                           </div>
                         </button>
-                        <button
-                          type="button"
-                          onClick={() => setPayNowTestMode(true)}
-                          className={`p-2.5 rounded-lg border text-left transition-colors cursor-pointer ${
-                            payNowTestMode
-                              ? 'border-emerald-700 dark:border-emerald-500 bg-emerald-50 dark:bg-emerald-950/60 text-[#111C16] dark:text-[#EDF5EF] ring-1 ring-emerald-700 dark:ring-emerald-500'
-                              : 'border-[#E2E8E4] dark:border-[#26362C] bg-white dark:bg-[#131D17] text-[#4A5951] dark:text-[#9BB0A3]'
-                          }`}
-                        >
-                          <div className="text-xs font-bold">{t.bookingModal.payOnlineTitle}</div>
-                          <div className="text-[11px] leading-snug mt-0.5 opacity-85">
-                            {t.bookingModal.payOnlineDesc}
-                          </div>
-                        </button>
+                        {activeUnitPrice > 0 && (
+                          <button
+                            type="button"
+                            onClick={() => setPayNowTestMode(true)}
+                            className={`p-2.5 rounded-lg border text-left transition-colors cursor-pointer ${
+                              payNowTestMode
+                                ? 'border-emerald-700 dark:border-emerald-500 bg-emerald-50 dark:bg-emerald-950/60 text-[#111C16] dark:text-[#EDF5EF] ring-1 ring-emerald-700 dark:ring-emerald-500'
+                                : 'border-[#E2E8E4] dark:border-[#26362C] bg-white dark:bg-[#131D17] text-[#4A5951] dark:text-[#9BB0A3]'
+                            }`}
+                          >
+                            <div className="text-xs font-bold">{t.bookingModal.payOnlineTitle}</div>
+                            <div className="text-[11px] leading-snug mt-0.5 opacity-85">
+                              {t.bookingModal.payOnlineDesc}
+                            </div>
+                          </button>
+                        )}
                       </div>
                     </div>
 
@@ -1874,8 +1924,9 @@ export function MarketplaceView({
                           <div className="flex justify-between text-[#4A5951] dark:text-[#9BB0A3]">
                             <span>{getSimpleCardTitle(activeService)}</span>
                             <span className="font-mono-num">
-                              {parsedQuantity} × ₹{activeUnitPrice.toLocaleString('en-IN')} /{' '}
-                              {getUnitLabel(selectedRateUnit)}
+                              {activeUnitPrice > 0
+                                ? `${parsedQuantity} × ₹${activeUnitPrice.toLocaleString('en-IN')} / ${getUnitLabel(selectedRateUnit)}`
+                                : `${parsedQuantity} ${getUnitLabel(selectedRateUnit)} · ${xt.priceOnRequestLabel}`}
                             </span>
                           </div>
                           {detailEntries.map((entry) => (
@@ -1909,7 +1960,9 @@ export function MarketplaceView({
                           <div className="flex items-center justify-between text-sm font-bold text-[#111C16] dark:text-[#EDF5EF] pt-1.5 border-t border-[#E2E8E4] dark:border-[#26362C]">
                             <span>{t.bookingModal.estimatedTotal}</span>
                             <span className="font-mono-num text-base text-emerald-800 dark:text-emerald-300">
-                              ₹{Math.round(activeUnitPrice * parsedQuantity).toLocaleString('en-IN')}
+                              {activeUnitPrice > 0
+                                ? `₹${Math.round(activeUnitPrice * parsedQuantity).toLocaleString('en-IN')}`
+                                : xt.priceOnRequestLabel}
                             </span>
                           </div>
                         </div>
